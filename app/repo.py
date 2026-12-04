@@ -7,7 +7,7 @@ import sqlite3
 from typing import Any, Iterable
 
 from . import config
-from .util import fts_query, normalize_date, now_iso
+from .util import fts_query, normalize_date, now_iso, search_variant
 
 KINDS = {
     "web": "Webseite",
@@ -15,6 +15,7 @@ KINDS = {
     "audio": "Audio / Podcast",
     "document": "Dokument",
     "image": "Bild",
+    "scan": "Scan / Handschrift",
     "note": "Notiz",
 }
 STATUSES = ["neu", "zu prüfen", "verifiziert", "verworfen"]
@@ -31,7 +32,7 @@ SOURCE_EDITABLE = {
     "published_at", "event_date", "event_date_end", "status", "credibility",
     "notes", "text", "content_hash", "snapshot_path", "media_path",
     "mime_type", "duration", "state", "error", "kind", "transcript_origin",
-    "external_id", "account_id",
+    "external_id", "account_id", "scan_mode",
 }
 DATE_FIELDS = {"published_at", "event_date", "event_date_end"}
 
@@ -454,13 +455,23 @@ def reindex_source(conn: sqlite3.Connection, source_id: int) -> None:
         return
     pid = s["project_id"]
     segments = get_segments(conn, source_id)
+    scan_lines = conn.execute(
+        "SELECT id, text FROM scan_lines WHERE source_id = ? AND text != '' ORDER BY char_offset",
+        (source_id,)).fetchall() if s["kind"] == "scan" else []
     body_parts = [s["description"], s["notes"], s["author"], s["site_name"], s["url"] or ""]
-    if not segments:
+    if not segments and not scan_lines:
         body_parts.append(s["text"])
     conn.execute(
         "INSERT INTO search_index(title, body, kind, ref_id, source_id, project_id) VALUES (?,?,?,?,?,?)",
-        (s["title"], "\n".join(p for p in body_parts if p), "source", source_id, source_id, pid),
+        (s["title"], search_variant("\n".join(p for p in body_parts if p)), "source", source_id,
+         source_id, pid),
     )
+    # Scans: jede Zeile einzeln, damit ein Treffer direkt auf die Stelle im Bild führt
+    for ln in scan_lines:
+        conn.execute(
+            "INSERT INTO search_index(title, body, kind, ref_id, source_id, project_id) VALUES (?,?,?,?,?,?)",
+            (s["title"], search_variant(ln["text"]), "line", ln["id"], source_id, pid),
+        )
     for seg in segments:
         conn.execute(
             "INSERT INTO search_index(title, body, kind, ref_id, source_id, project_id) VALUES (?,?,?,?,?,?)",
@@ -471,7 +482,7 @@ def reindex_source(conn: sqlite3.Connection, source_id: int) -> None:
     for h in hl:
         conn.execute(
             "INSERT INTO search_index(title, body, kind, ref_id, source_id, project_id) VALUES (?,?,?,?,?,?)",
-            (s["title"], "\n".join([h["quote"], h["note"], " ".join(tags.get(h["id"], []))]),
+            (s["title"], search_variant("\n".join([h["quote"], h["note"], " ".join(tags.get(h["id"], []))])),
              "highlight", h["id"], source_id, pid),
         )
 
@@ -517,6 +528,15 @@ def search(
             h = conn.execute("SELECT color, media_time FROM highlights WHERE id = ?", (r["ref_id"],)).fetchone()
             item["color"] = h["color"] if h else None
             item["time"] = h["media_time"] if h else None
+        elif r["kind"] == "line":
+            item["time"] = None
+            ln = conn.execute(
+                """SELECT l.page_id, l.idx, p.n, p.label FROM scan_lines l
+                   JOIN scan_pages p ON p.id = l.page_id WHERE l.id = ?""", (r["ref_id"],)).fetchone()
+            if ln:
+                no = conn.execute("SELECT COUNT(*) FROM scan_lines WHERE page_id = ? AND idx <= ?",
+                                  (ln["page_id"], ln["idx"])).fetchone()[0]
+                item["where"] = f"{ln['label'] or 'S. ' + str(ln['n'])}, Z. {no}"
         results.append(item)
     return results
 
@@ -525,7 +545,7 @@ def search(
 
 # Transkriptionen sind langsam (CPU) und laufen deshalb in einer eigenen Spur,
 # damit Webseiten und Downloads nicht stundenlang warten müssen.
-HEAVY_JOBS = ("transcribe",)
+HEAVY_JOBS = ("transcribe", "scan_ocr")
 # Social-Media-Abrufe warten absichtlich zwischen Anfragen und laufen deshalb
 # ebenfalls in einer eigenen Spur.
 SOCIAL_JOBS = ("account",)

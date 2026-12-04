@@ -1,0 +1,177 @@
+{# Scan / Handschrift: Zeilenansicht, Lesefassung, Faksimile #}
+{% set st = sc.stats %}
+<div class="scan" data-view="{{ view }}" {% if focus_line %}data-focus-line="{{ focus_line }}"{% endif %}>
+  <div class="scan-bar">
+    <nav class="view-tabs" role="tablist">
+      <button type="button" data-view="zeilen" title="Bildzeile und Text darunter – zum Lesen und Korrigieren">Zeilen <small>{{ st.lines }}</small></button>
+      <button type="button" data-view="lesen" title="Nur der Text – zum Lesen, Markieren und Zitieren">Lesefassung</button>
+      <button type="button" data-view="faksimile" title="Ganze Seiten mit eingezeichneten Zeilen und Ausschnitten">Faksimile <small>{{ sc.pages|length }}</small></button>
+    </nav>
+    {% if st.lines %}
+    <div class="scan-stats">
+      <span class="meter" title="Geprüfte Zeilen"><span style="width: {{ (st.checked / st.lines * 100)|round(1) }}%"></span></span>
+      {{ st.checked }} von {{ st.lines }} Zeilen geprüft{% if st.uncertain %} · <b class="unsure-count">{{ st.uncertain }} unsicher</b>{% endif %}{% if st.empty %} · {{ st.empty }} ohne Text{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if not sc.pages %}
+  {% if s.state not in ('wartet', 'läuft') %}<p class="empty">Noch keine Seiten. Unten bei „Seiten hinzufügen“ kannst du Bilder oder ein PDF ergänzen.</p>{% endif %}
+  {% endif %}
+
+  {# ---------------------------------------------------------- Zeilen #}
+  <section class="scan-pane" data-pane="zeilen">
+    {% if sc.pages %}
+    <p class="hint keys">Text direkt unter der Bildzeile korrigieren. <kbd>Enter</kbd> speichert und springt zur nächsten Zeile, <kbd>Strg</kbd>+<kbd>Enter</kbd> markiert die Zeile zusätzlich als geprüft. Unsichere Stellen im Text in eckige Klammern setzen, z. B. <code>2guttata [Z?]</code>.</p>
+    {% endif %}
+    {% for pg in sc.pages %}
+    {% set lns = sc.lines.get(pg.id, []) %}
+    {# Alle Zeilen einer Seite im gleichen Maßstab: die breiteste füllt die Spalte #}
+    {% set wmax = ((lns|map(attribute='w')|max) if lns else 1) * 1.08 %}
+    <h3 class="page-head" id="z-page-{{ pg.id }}">{{ pg.label or 'Seite ' ~ pg.n }}
+      <small>{{ lns|length }} Zeile{{ 'n' if lns|length != 1 }}{% if pg.engine %} · {{ pg.engine }}{% endif %}</small>
+      <button type="button" class="linkish" data-goto-page="{{ pg.id }}">im Faksimile ↗</button>
+    </h3>
+    {% if not lns %}
+    <p class="hint">Auf dieser Seite gibt es noch keine Zeilen. Starte unten die Erkennung oder ziehe im Faksimile Zeilen von Hand.</p>
+    {% endif %}
+    <ol class="lines">
+      {% for ln in lns %}{% set c = crop(pg.width, pg.height, ln.x, ln.y, ln.w, ln.h, 0.18) %}
+      <li class="line st-{{ ln.status }}{{ ' unsure' if ln.uncertain }}{{ ' empty' if not ln.text }}" id="line-{{ ln.id }}" data-line="{{ ln.id }}">
+        <span class="ln-no">{{ ln.no }}</span>
+        <div class="ln-body">
+          <div class="crop" style="aspect-ratio: {{ c.ratio }}; width: {{ [c.w / wmax * 100, 100]|min|round(2) }}%; max-width: {{ c.w * 3 }}px; background-image: url('/files/{{ pg.path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};" role="img" aria-label="Zeile {{ ln.no }} im Original"></div>
+          <textarea class="ln-text" rows="1" spellcheck="false" placeholder="Text dieser Zeile …" aria-label="Text Zeile {{ ln.no }}">{{ ln.text }}</textarea>
+          <div class="ln-meta">
+            <span class="ln-origin">{{ ln.origin or '' }}</span>
+            {% if ln.confidence is not none %}<span title="Sicherheit der Erkennung">{{ (ln.confidence * 100)|round|int }} %</span>{% endif %}
+            <span class="ln-saved" aria-live="polite"></span>
+          </div>
+        </div>
+        <div class="ln-actions">
+          <button type="button" class="ln-ok" aria-pressed="{{ 'true' if ln.status == 'geprüft' else 'false' }}" title="Als geprüft markieren">✓</button>
+          <button type="button" class="ln-unsure" aria-pressed="{{ 'true' if ln.uncertain else 'false' }}" title="Lesung unsicher">?</button>
+          <button type="button" class="ln-del" title="Zeile löschen">×</button>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endfor %}
+  </section>
+
+  {# ---------------------------------------------------------- Lesefassung #}
+  <section class="scan-pane" data-pane="lesen">
+    {% if blocks %}
+    <div class="reader scanread" id="reader">
+      {% for b in blocks %}
+      <div class="blk{{ ' unsure' if b.line and b.line.uncertain }}" data-off="{{ b.offset }}" {% if b.line %}data-line="{{ b.line.id }}"{% endif %}>
+        {% if b.page_head %}<div class="pg-head" contenteditable="false">{{ b.page_head }}</div>{% endif %}
+        <p class="txt">{{ b.html|safe }}</p>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="hint">Text auswählen, um eine Stelle zu markieren. Zitate tragen Seite und Zeile. Doppelklick auf eine Zeile zeigt sie im Original.</p>
+    {% else %}
+    <p class="empty">Noch kein Text vorhanden – zuerst Zeilen erkennen oder abtippen.</p>
+    {% endif %}
+  </section>
+
+  {# ---------------------------------------------------------- Faksimile #}
+  <section class="scan-pane" data-pane="faksimile">
+    {% if sc.pages %}
+    <div class="fax-tools" role="toolbar">
+      <span class="seg">
+        <label><input type="radio" name="faxmode" value="view" checked> Ansehen</label>
+        <label title="Rechteck um eine Textzeile ziehen"><input type="radio" name="faxmode" value="line"> Zeile ziehen</label>
+        <label title="Rechteck um ein Wort, Etikett, eine Unterschrift … ziehen – für den Schriftvergleich"><input type="radio" name="faxmode" value="region"> Ausschnitt markieren</label>
+      </span>
+      <label class="check"><input type="checkbox" id="fax-lines" checked> Zeilen zeigen</label>
+    </div>
+    {% endif %}
+    {% for pg in sc.pages %}
+    {% set lns = sc.lines.get(pg.id, []) %}
+    <figure class="fax-page" id="page-{{ pg.id }}" data-page="{{ pg.id }}">
+      <figcaption>
+        <form method="post" action="/s/{{ s.id }}/scan/page/{{ pg.id }}" class="pg-label">
+          <input name="label" value="{{ pg.label }}" placeholder="Seite {{ pg.n }}" aria-label="Bezeichnung der Seite" title="Bezeichnung, z. B. „S. 337“ oder „fol. 12r“ – erscheint in Zitaten">
+        </form>
+        <span class="soft">{{ pg.width }} × {{ pg.height }} px · {{ lns|length }} Zeilen</span>
+        <a class="linkish" href="/files/{{ pg.path }}" target="_blank">Bild öffnen</a>
+        <details class="menu">
+          <summary class="linkish">Seite …</summary>
+          <div class="menu-body">
+            <form method="post" action="/s/{{ s.id }}/scan/recognize" onsubmit="return {{ 'confirm(\'Vorhandene Zeilen dieser Seite werden ersetzt – auch korrigierte. Fortfahren?\')' if lns else 'true' }}">
+              <input type="hidden" name="page_id" value="{{ pg.id }}">
+              <input type="hidden" name="force" value="1">
+              <input type="hidden" name="mode" value="{{ s.scan_mode or 'handschrift' }}">
+              {% for l in (s.language or '').split(',') if l %}<input type="hidden" name="langs" value="{{ l }}">{% endfor %}
+              <button class="btn small">Diese Seite neu erkennen</button>
+            </form>
+            <form method="post" action="/s/{{ s.id }}/scan/page/{{ pg.id }}" onsubmit="return confirm('Seite mit allen Zeilen und Ausschnitten entfernen? (Das Original bleibt in der Sicherung erhalten.)')">
+              <input type="hidden" name="delete" value="1">
+              <button class="btn small danger">Seite entfernen</button>
+            </form>
+          </div>
+        </details>
+      </figcaption>
+      <div class="fax-stage">
+        <img src="/files/{{ pg.path }}" alt="{{ pg.label or 'Seite ' ~ pg.n }}" loading="lazy" width="{{ pg.width }}" height="{{ pg.height }}">
+        <svg viewBox="0 0 {{ pg.width }} {{ pg.height }}" preserveAspectRatio="none" data-w="{{ pg.width }}" data-h="{{ pg.height }}">
+          {% for ln in lns %}
+          <g class="fx-line{{ ' checked' if ln.status == 'geprüft' }}{{ ' unsure' if ln.uncertain }}" data-line="{{ ln.id }}">
+            {% if ln.polygon %}<polygon points="{{ ln.polygon|points }}"></polygon>{% else %}<rect x="{{ ln.x }}" y="{{ ln.y }}" width="{{ ln.w }}" height="{{ ln.h }}"></rect>{% endif %}
+            <title>Zeile {{ ln.no }}: {{ ln.text or '(leer)' }}</title>
+          </g>
+          {% endfor %}
+          {% for r in sc.regions if r.page_id == pg.id %}
+          <g class="fx-region" data-region="{{ r.id }}"><rect x="{{ r.x }}" y="{{ r.y }}" width="{{ r.w }}" height="{{ r.h }}"></rect><title>{{ r.label or 'Ausschnitt' }}</title></g>
+          {% endfor %}
+        </svg>
+      </div>
+    </figure>
+    {% endfor %}
+
+    {% if sc.regions %}
+    <h3 class="sub-head">Ausschnitte <small>{{ sc.regions|length }}</small>
+      <a class="linkish" href="/p/{{ project.id }}/vergleich?{% for r in sc.regions %}r={{ r.id }}&amp;{% endfor %}">nebeneinander vergleichen ↗</a></h3>
+    <ul class="regions">
+      {% for r in sc.regions %}{% set c = crop(r.page_w, r.page_h, r.x, r.y, r.w, r.h) %}
+      <li class="region" id="region-{{ r.id }}" data-region="{{ r.id }}">
+        <div class="crop" style="aspect-ratio: {{ c.ratio }}; background-image: url('/files/{{ r.path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};"></div>
+        <input class="rg-label" value="{{ r.label }}" placeholder="Bezeichnung, z. B. Etikett 3 „2guttata“">
+        <textarea class="rg-note" rows="2" placeholder="Notiz, z. B. Schreiberhand, Tinte, Vergleich mit …">{{ r.note }}</textarea>
+        <div class="row">
+          <span class="soft">{{ r.page_label or 'Seite ' ~ r.page_n }}</span>
+          <button type="button" class="linkish rg-del">Löschen</button>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+
+  {# ---------------------------------------------------------- Werkzeuge #}
+  <div class="scan-tools">
+    <details class="opts">
+      <summary>{{ 'Erkennung wiederholen' if st.lines else 'Zeilen erkennen' }}</summary>
+      <form method="post" action="/s/{{ s.id }}/scan/recognize" class="stack">
+        {% include "_scan_mode.html" %}
+        <label class="check"><input type="checkbox" name="force" value="1"> Auch Seiten mit geprüften Zeilen neu erkennen (Korrekturen gehen verloren)</label>
+        <button class="btn">Starten</button>
+        <p class="hint">Läuft im Hintergrund. Handschrift: Kraken findet die Zeilen; den Text tippst du darunter ein oder lässt ihn – sobald eingerichtet – von einem KI-Modell vorlesen. Druck: Tesseract liest Zeilen und Text.</p>
+      </form>
+    </details>
+    <details class="opts">
+      <summary>Seiten hinzufügen</summary>
+      <form method="post" action="/s/{{ s.id }}/scan/pages" enctype="multipart/form-data" class="stack">
+        <label class="drop"><input type="file" name="files" multiple accept="image/*,.pdf,.tif,.tiff"><span>Bilder oder PDF auswählen</span></label>
+        <input name="url" placeholder="oder Adresse: IIIF-Manifest, Bild- oder PDF-Link">
+        <div class="row">
+          <input name="pages" placeholder="Nur Seiten, z. B. 3-5, 9" title="Bei PDFs und IIIF-Manifesten: welche Seiten übernehmen (leer = alle)">
+          <label class="check"><input type="checkbox" name="recognize" value="1" checked> Zeilen gleich erkennen</label>
+          <button class="btn">Hinzufügen</button>
+        </div>
+      </form>
+    </details>
+  </div>
+</div>

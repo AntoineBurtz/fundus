@@ -1,0 +1,14 @@
+{# Auswahl: Handschrift / Druck / ohne Erkennung + Sprachen für Druck #}
+{% set cur_mode = (s.scan_mode if s is defined and s else '') or 'handschrift' %}
+{% set cur_langs = ((s.language if s is defined and s else '') or 'eng').split(',') %}
+<div class="scan-mode">
+  {% for m, label in SCAN_MODES.items() %}
+  <label class="check"><input type="radio" name="mode" value="{{ m }}" {{ 'checked' if cur_mode == m }}> {{ label }}</label>
+  {% endfor %}
+</div>
+<fieldset class="langs" title="Sprachen für die Druckerkennung (Tesseract)">
+  <legend>Sprachen (für Druck)</legend>
+  {% for code, label in SCAN_LANGS.items() %}
+  <label class="check"><input type="checkbox" name="langs" value="{{ code }}" {{ 'checked' if code in cur_langs }}> {{ label }}</label>
+  {% endfor %}
+</fieldset>

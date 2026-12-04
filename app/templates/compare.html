@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Ausschnitte · {{ project.name }}{% endblock %}
+{% block mainclass %}wrap wide{% endblock %}
+{% block crumbs %}<a href="/">Recherchen</a><span>/</span><a href="/p/{{ project.id }}">{{ project.name }}</a><span>/</span><b>Ausschnitte</b>{% endblock %}
+{% block content %}
+{% include "_project_head.html" %}
+
+{% if not regions %}
+<p class="empty">Noch keine Ausschnitte. Öffne einen Scan, wechsle ins <b>Faksimile</b> und wähle „Ausschnitt markieren“ – zum Beispiel um ein Etikett, ein Wort oder eine Unterschrift. Hier lassen sich die Ausschnitte dann nebeneinander vergleichen.</p>
+{% else %}
+
+{% if chosen %}
+<section class="compare">
+  <form class="row compare-bar" method="get">
+    {% for x in chosen %}<input type="hidden" name="r" value="{{ x.id }}">{% endfor %}
+    <label>Höhe <input type="range" name="height" min="60" max="420" step="10" value="{{ height }}" onchange="this.form.submit()"></label>
+    <span class="soft">Gleiche Höhe = vergleichbare Buchstabengröße. Reihenfolge wie ausgewählt.</span>
+  </form>
+  <div class="compare-strip">
+    {% for x in chosen %}{% set c = crop(x.page_w, x.page_h, x.x, x.y, x.w, x.h) %}
+    <figure class="cmp">
+      <div class="crop" style="height: {{ height }}px; aspect-ratio: {{ c.ratio }}; background-image: url('/files/{{ x.path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};"></div>
+      <figcaption>
+        <b>{{ x.label or 'Ausschnitt' }}</b>
+        <a href="/s/{{ x.source_id }}?view=faksimile#page-{{ x.page_id }}">{{ x.source_title|truncate(48) }}, {{ x.page_label or 'Seite ' ~ x.page_n }}</a>
+        {% if x.note %}<span>{{ x.note }}</span>{% endif %}
+      </figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<form method="get" class="compare-pick">
+  <div class="row">
+    <h3>Alle Ausschnitte <small>{{ regions|length }}</small></h3>
+    <input type="hidden" name="height" value="{{ height }}">
+    <button class="btn primary">Auswahl vergleichen</button>
+  </div>
+  <ul class="regions pick">
+    {% for x in regions %}{% set c = crop(x.page_w, x.page_h, x.x, x.y, x.w, x.h) %}
+    <li class="region">
+      <label>
+        <input type="checkbox" name="r" value="{{ x.id }}" {{ 'checked' if x.id in selected }}>
+        <div class="crop" style="aspect-ratio: {{ c.ratio }}; background-image: url('/files/{{ x.path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};"></div>
+        <b>{{ x.label or 'Ausschnitt' }}</b>
+        <span class="soft">{{ x.source_title|truncate(40) }} · {{ x.page_label or 'Seite ' ~ x.page_n }}</span>
+      </label>
+    </li>
+    {% endfor %}
+  </ul>
+</form>
+{% endif %}
+{% endblock %}

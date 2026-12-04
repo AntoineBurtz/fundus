@@ -108,6 +108,28 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Historische Schreibweisen für die Suche vereinheitlichen. Umlaute und Akzente
+# faltet der Suchindex selbst (Japönia → Japonia), Ligaturen und ſ nicht.
+_HIST = str.maketrans({
+    "æ": "ae", "Æ": "Ae", "œ": "oe", "Œ": "Oe", "ꝛ": "r", "ꝰ": "us", "ȝ": "z",
+    "ſ": "s", "ẜ": "s", "ẝ": "s", "ꝑ": "p", "ꝓ": "p", "ꝗ": "q", "ꝙ": "q",
+    "‐": "-", "‑": "-", "¬": "-",
+})
+
+
+def search_normalize(text: str) -> str:
+    """Text so vereinfachen, wie die Suche ihn vergleicht (ſ→s, æ→ae, ﬁ→fi …)."""
+    import unicodedata
+
+    return unicodedata.normalize("NFKC", text or "").translate(_HIST)
+
+
+def search_variant(text: str) -> str:
+    """Originaltext plus vereinfachte Fassung (nur wenn sie sich unterscheidet)."""
+    norm = search_normalize(text)
+    return text if norm == text else f"{text}\n{norm}"
+
+
 _FTS_TOKEN = re.compile(r'"([^"]+)"|(\S+)')
 
 
@@ -120,7 +142,7 @@ def fts_query(user_query: str) -> str:
     - -wort schließt aus
     """
     parts: list[str] = []
-    for phrase, word in _FTS_TOKEN.findall(user_query or ""):
+    for phrase, word in _FTS_TOKEN.findall(search_normalize(user_query or "")):
         if phrase:
             parts.append('"' + phrase.replace('"', "") + '"')
             continue

@@ -26,6 +26,8 @@
         {% if s.snapshot_path and s.kind in ('web', 'document', 'image') %}<a href="/s/{{ s.id }}/snapshot" target="_blank">{{ 'Original-HTML' if s.kind == 'web' else 'Gesicherte Kopie' }}</a>{% endif %}
         {% if s.archive_url %}<a href="{{ s.archive_url }}" target="_blank" rel="noopener noreferrer">archive.org ↗</a>{% endif %}
         {% if s.media_path %}<a href="/files/{{ s.media_path }}" download>Mediendatei</a>{% endif %}
+        {% if sc and sc.stats.lines %}<a href="/s/{{ s.id }}/transkription.txt">Transkription (TXT)</a><a href="/s/{{ s.id }}/page.xml" title="Austauschformat für Transkribus, eScriptorium u. a.">PAGE-XML</a>{% endif %}
+        {% if sc and sc.regions %}<a href="/p/{{ project.id }}/vergleich?{% for r in sc.regions %}r={{ r.id }}&amp;{% endfor %}">Ausschnitte vergleichen</a>{% endif %}
         {% if s.kind == 'web' and s.url %}<form method="post" action="/s/{{ s.id }}/run/media"><button class="linkish" title="Video/Audio dieser Seite laden und transkribieren">Als Medium laden</button></form>{% endif %}
       </div>
       {% if s.media_path and s.state not in ('wartet', 'läuft') %}
@@ -86,7 +88,9 @@
     <figure class="image"><img src="/files/{{ s.snapshot_path }}" alt="{{ s.title }}"></figure>
     {% endif %}
 
-    {% if blocks %}
+    {% if sc %}
+    {% include "_scan.html" %}
+    {% elif blocks %}
     <div class="reader {{ 'transcript' if segments }}" id="reader">
       {% for b in blocks %}
       <div class="blk" data-off="{{ b.offset }}" {% if b.time is not none %}data-t="{{ b.time }}"{% endif %}>
@@ -127,6 +131,7 @@
           <blockquote class="jump">{{ h.quote|truncate(280) }}</blockquote>
           {% if h.note %}<p class="hl-note">{{ h.note }}</p>{% endif %}
           <div class="meta">
+            {% if h.cite %}<button class="cite-link" type="button" data-line-jump="{{ h.start_offset }}">{{ h.cite }}</button>{% endif %}
             {% if h.media_time is not none %}<button class="tc-link" type="button" data-t="{{ h.media_time }}">▶ {{ h.media_time|timecode }}</button>{% endif %}
             {% if h.event_date %}<span>betrifft {{ h.event_date|hdate }}</span>{% endif %}
             {% for t in htags[h.id] %}<span class="tag">#{{ t }}</span>{% endfor %}
@@ -280,3 +285,4 @@
   {% endfor %}
 </div>
 {% endblock %}
+{% block scripts %}{% if sc %}<script src="/static/scan.js"></script>{% endif %}{% endblock %}
