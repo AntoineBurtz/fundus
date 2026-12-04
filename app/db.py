@@ -7,7 +7,7 @@ from typing import Iterator
 
 from . import config
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -189,6 +189,52 @@ CREATE TABLE IF NOT EXISTS watched_accounts (
     UNIQUE (project_id, platform, handle)
 );
 
+-- Scans und Handschriften: Seiten, erkannte Zeilen, markierte Bildausschnitte
+CREATE TABLE IF NOT EXISTS scan_pages (
+    id         INTEGER PRIMARY KEY,
+    source_id  INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    n          INTEGER NOT NULL,              -- Reihenfolge, ab 1
+    label      TEXT NOT NULL DEFAULT '',      -- z. B. "S. 337" oder "fol. 12r"
+    path       TEXT NOT NULL,                 -- Anzeigebild, relativ zu FILES_DIR
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    sha256     TEXT,
+    origin     TEXT,                          -- Datei, PDF-Seite oder IIIF-Adresse
+    engine     TEXT,                          -- womit die Zeilen zuletzt erkannt wurden
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_scan_pages_source ON scan_pages(source_id, n);
+
+CREATE TABLE IF NOT EXISTS scan_lines (
+    id          INTEGER PRIMARY KEY,
+    source_id   INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    page_id     INTEGER NOT NULL REFERENCES scan_pages(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL,             -- Reihenfolge auf der Seite
+    x INTEGER NOT NULL, y INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL,
+    baseline    TEXT,                         -- JSON [[x,y], …]
+    polygon     TEXT,                         -- JSON [[x,y], …] Umriss der Zeile
+    text        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'maschinell', -- maschinell | geprüft
+    uncertain   INTEGER NOT NULL DEFAULT 0,   -- Lesung unsicher
+    origin      TEXT,                         -- z. B. "Tesseract (eng)" oder "von Hand"
+    confidence  REAL,                         -- 0..1, falls die Erkennung eine liefert
+    translation TEXT,
+    char_offset INTEGER                       -- Position im sources.text (NULL = leer)
+);
+CREATE INDEX IF NOT EXISTS ix_scan_lines_page ON scan_lines(page_id, idx);
+CREATE INDEX IF NOT EXISTS ix_scan_lines_source ON scan_lines(source_id, char_offset);
+
+CREATE TABLE IF NOT EXISTS scan_regions (
+    id         INTEGER PRIMARY KEY,
+    source_id  INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    page_id    INTEGER NOT NULL REFERENCES scan_pages(id) ON DELETE CASCADE,
+    x INTEGER NOT NULL, y INTEGER NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL,
+    label      TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_scan_regions_source ON scan_regions(source_id);
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -220,6 +266,7 @@ MIGRATIONS = [
     ("sources", "archive_url", "TEXT"),
     ("sources", "external_id", "TEXT"),          # z. B. instagram:3412…:1
     ("sources", "account_id", "INTEGER"),
+    ("sources", "scan_mode", "TEXT"),            # handschrift | druck | ohne
 ]
 
 # Indizes auf nachträglich hinzugefügten Spalten

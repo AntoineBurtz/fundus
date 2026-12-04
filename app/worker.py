@@ -1,7 +1,7 @@
 """Hintergrund-Worker mit zwei Spuren.
 
 - "schnell": Webseiten, Datei-Uploads, Medien-Downloads
-- "langsam": Transkriptionen (auf CPU oft viele Minuten)
+- "langsam": Transkriptionen und Texterkennung (auf CPU oft viele Minuten)
 
 So wartet eine eben gesicherte Webseite nie hinter einem einstündigen Podcast.
 """
@@ -19,6 +19,7 @@ from .ingest.accounts import check_account
 from .ingest.capture import capture
 from .ingest.files import ingest_file
 from .ingest.media import ingest_media
+from .ingest.scan import import_scan, recognize
 from .ingest.transcribe import transcribe
 from .ingest.watch import archive_org, enqueue_due_checks, recheck, seal_job
 from .ingest.web import ingest_web
@@ -36,6 +37,8 @@ HANDLERS = {
     "recheck": recheck,
     "archive": archive_org,
     "account": check_account,
+    "scan_import": import_scan,
+    "scan_ocr": recognize,
 }
 
 _stop = threading.Event()

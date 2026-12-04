@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
 )
@@ -20,10 +20,11 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from pydantic import BaseModel
 
-from . import config, db, evidence, repo, social, worker
+from . import config, db, evidence, repo, scan, social, worker
 from .diff import diff_blocks
 from .ingest.watch import WATCH_CHOICES, set_watch
 from .ingest.files import kind_for
+from .ingest.scan import IMAGE_EXT, parse_ranges
 from .ingest.web import looks_like_media
 from .render import color_slug, render_blocks, resolve_highlights
 from .util import human_date, human_datetime, timecode
@@ -79,6 +80,16 @@ def _job_options(whisper_model: str = "", use_subtitles: str | None = "1",
     return opts
 
 
+def _points(polygon_json: str | None) -> str:
+    import json
+
+    try:
+        return " ".join(f"{float(x):.0f},{float(y):.0f}" for x, y in json.loads(polygon_json or "[]"))
+    except (ValueError, TypeError):
+        return ""
+
+
+templates.env.filters["points"] = _points
 templates.env.filters["eta"] = _eta
 templates.env.filters["filesize"] = lambda n: (
     f"{n / 1_048_576:.1f} MB" if n >= 1_048_576 else f"{max(1, round(n / 1024))} KB").replace(".", ",")
@@ -87,6 +98,7 @@ templates.env.globals.update(PLATFORMS=social.PLATFORMS, CONTENT=social.CONTENT,
                              INTERVALS=social.INTERVALS)
 templates.env.globals.update(ARTIFACT_LABELS=evidence.ARTIFACT_LABELS, REASONS=evidence.REASONS,
                              WATCH_CHOICES=WATCH_CHOICES, describe_tsa=evidence.describe_tsa)
+templates.env.globals.update(SCAN_MODES=scan.MODES, SCAN_LANGS=scan.LANGUAGES, crop=scan.crop_style)
 templates.env.globals.update(KINDS=repo.KINDS, STATUSES=repo.STATUSES, COLORS=repo.COLORS,
                              WHISPER_MODELS=config.WHISPER_MODELS,
                              DEFAULT_MODEL=config.WHISPER_MODEL)
@@ -246,6 +258,9 @@ def export_markdown(pid: int):
                 lines += ["", full["notes"]]
             for h in hls:
                 stamp = f" [{timecode(h['media_time'])}]" if h["media_time"] is not None else ""
+                if s["kind"] == "scan":
+                    where = scan.cite(scan.locate(conn, s["id"], h["start_offset"]))
+                    stamp = f" [{where}]" if where else ""
                 lines += ["", "> " + h["quote"].replace("\n", "\n> ") + stamp]
                 extra = []
                 if h["note"]:
@@ -452,6 +467,165 @@ def add_note(pid: int, title: str = Form(...), text: str = Form(""),
     return back(f"/s/{sid}")
 
 
+def _scan_options(mode: str, langs: list[str], pages: str) -> dict:
+    if mode not in scan.MODES:
+        mode = "handschrift"
+    return {"mode": mode, "langs": [x for x in langs if x in scan.LANGUAGES], "pages": pages.strip()}
+
+
+async def _save_uploads(sid: int, files: list[UploadFile]) -> list[str]:
+    folder = repo.source_dir(sid) / "original"
+    folder.mkdir(parents=True, exist_ok=True)
+    saved = []
+    def natural(f):  # „seite2“ vor „seite10“
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", f.filename)]
+
+    for up in sorted((f for f in files if f and f.filename), key=natural):
+        safe = re.sub(r"[^\w.\-]+", "_", Path(up.filename).name)[-120:] or "datei"
+        dest = folder / safe
+        n = 1
+        while dest.exists():
+            dest = folder / f"{dest.stem}-{n}{dest.suffix}"
+            n += 1
+        with open(dest, "wb") as out:
+            while chunk := await up.read(1 << 20):
+                out.write(chunk)
+        if dest.suffix.lower() not in IMAGE_EXT | {".pdf"}:
+            dest.unlink()
+            raise ValueError(f"{up.filename}: nur Bilder (JPG, PNG, TIFF …) oder PDF möglich")
+        saved.append(str(dest.relative_to(config.FILES_DIR)))
+    return saved
+
+
+@app.post("/p/{pid}/sources/scan")
+async def add_scan(pid: int, files: list[UploadFile] = File(default=[]), url: str = Form(""),
+                   title: str = Form(""), mode: str = Form("handschrift"),
+                   langs: list[str] = Form(default=[]), pages: str = Form(""),
+                   event_date: str = Form(""), tags: str = Form("")):
+    """Scan, Foto oder Handschrift anlegen – aus Dateien, Bild-/PDF-Link oder IIIF-Manifest."""
+    url = url.strip()
+    has_files = any(f and f.filename for f in files)
+    if not has_files and not url:
+        return back(f"/p/{pid}", msg="Bitte Dateien auswählen oder eine Adresse angeben.")
+    opts = _scan_options(mode, langs, pages)
+    try:
+        if pages.strip():
+            parse_ranges(pages, 10_000)
+        with db.connection() as conn:
+            sid = repo.create_source(
+                conn, pid, "scan", title=title.strip() or (Path(files[0].filename).stem if has_files else ""),
+                url=url or None, event_date=event_date or None, state="wartet", scan_mode=opts["mode"],
+                language=",".join(opts["langs"]))
+            if tags:
+                repo.set_source_tags(conn, sid, tags)
+        try:
+            if has_files:
+                opts["files"] = await _save_uploads(sid, files)
+        except ValueError:
+            with db.connection() as conn:
+                repo.delete_source(conn, sid)
+            raise
+        if url:
+            if not re.match(r"^https?://", url):
+                raise ValueError("Die Adresse muss mit http:// oder https:// beginnen")
+            opts["iiif" if _looks_like_iiif(url) else "url"] = url
+        with db.connection() as conn:
+            repo.enqueue_job(conn, sid, "scan_import", opts)
+    except ValueError as e:
+        return back(f"/p/{pid}", msg=str(e))
+    worker.wake()
+    return back(f"/s/{sid}")
+
+
+def _looks_like_iiif(url: str) -> bool:
+    u = url.lower().split("?")[0]
+    return u.endswith(("manifest", "manifest.json", "/manifest/")) or "/iiif/" in u and not u.endswith(
+        tuple(IMAGE_EXT) + (".pdf",))
+
+
+@app.post("/s/{sid}/scan/pages")
+async def add_scan_pages(sid: int, files: list[UploadFile] = File(default=[]), url: str = Form(""),
+                         pages: str = Form(""), recognize: str | None = Form(None)):
+    with db.connection() as conn:
+        s = repo.get_source(conn, sid) or _404()
+    opts = _scan_options(s["scan_mode"] if recognize else "ohne",
+                         (s["language"] or "").split(","), pages)
+    try:
+        if any(f and f.filename for f in files):
+            opts["files"] = await _save_uploads(sid, files)
+        url = url.strip()
+        if url:
+            opts["iiif" if _looks_like_iiif(url) else "url"] = url
+        if not opts.get("files") and not url:
+            raise ValueError("Bitte Dateien auswählen oder eine Adresse angeben.")
+        with db.connection() as conn:
+            repo.enqueue_job(conn, sid, "scan_import", opts)
+    except ValueError as e:
+        return back(f"/s/{sid}", msg=str(e))
+    worker.wake()
+    return back(f"/s/{sid}")
+
+
+@app.post("/s/{sid}/scan/recognize")
+def scan_recognize(sid: int, mode: str = Form("handschrift"), langs: list[str] = Form(default=[]),
+                   page_id: int | None = Form(None), force: str | None = Form(None)):
+    with db.connection() as conn:
+        repo.get_source(conn, sid) or _404()
+        opts = _scan_options(mode, langs, "")
+        opts.pop("pages")
+        if page_id:
+            opts["page_ids"] = [page_id]
+        opts["force"] = bool(force)
+        repo.update_source(conn, sid, scan_mode=opts["mode"])
+        repo.enqueue_job(conn, sid, "scan_ocr", opts)
+    worker.wake()
+    return back(f"/s/{sid}")
+
+
+@app.post("/s/{sid}/scan/page/{page_id}")
+def scan_page_edit(sid: int, page_id: int, label: str = Form(""), delete: str | None = Form(None)):
+    with db.connection() as conn:
+        p = scan.get_page(conn, page_id)
+        if p is None or p["source_id"] != sid:
+            _404()
+        if delete:
+            scan.delete_page(conn, page_id)
+        else:
+            scan.update_page(conn, page_id, label=label.strip())
+            repo.reindex_source(conn, sid)
+    return back(f"/s/{sid}", view="faksimile")
+
+
+@app.get("/s/{sid}/transkription.txt")
+def scan_text(sid: int):
+    with db.connection() as conn:
+        s = repo.get_source(conn, sid) or _404()
+        text = scan.plain_text(conn, sid)
+    name = re.sub(r"[^\w\-]+", "_", s["title"] or "transkription").strip("_") or "transkription"
+    return PlainTextResponse(text, headers={"Content-Disposition": f'attachment; filename="{name}.txt"'})
+
+
+@app.get("/s/{sid}/page.xml")
+def scan_page_xml(sid: int):
+    with db.connection() as conn:
+        s = repo.get_source(conn, sid) or _404()
+        xml = scan.page_xml(conn, sid)
+    name = re.sub(r"[^\w\-]+", "_", s["title"] or "seiten").strip("_") or "seiten"
+    return Response(xml, media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.page.xml"'})
+
+
+@app.get("/p/{pid}/vergleich", response_class=HTMLResponse)
+def compare(request: Request, pid: int, r: list[int] = Query(default=[]), height: int = 140):
+    """Bildausschnitte (z. B. Handschriften auf Etiketten und in Briefen) nebeneinander."""
+    with db.connection() as conn:
+        ctx = _project_ctx(conn, pid)
+        all_regions = scan.regions(conn, project_id=pid)
+    chosen = [x for i in r for x in all_regions if x["id"] == i]
+    return render(request, "compare.html", tab="compare", regions=all_regions, chosen=chosen,
+                  selected={x["id"] for x in chosen}, height=max(40, min(height, 600)), **ctx)
+
+
 # Schnell-Erfassung (Bookmarklet / Teilen-Menü)
 @app.get("/add", response_class=HTMLResponse)
 def quick_add(request: Request, url: str = "", title: str = "", text: str = ""):
@@ -475,7 +649,8 @@ def quick_add_post(url: str = Form(...), project_id: str = Form(""), new_project
 # ------------------------------------------------------------ Quelle ansehen
 
 @app.get("/s/{sid}", response_class=HTMLResponse)
-def source(request: Request, sid: int, t: float | None = None, h: int | None = None, msg: str = ""):
+def source(request: Request, sid: int, t: float | None = None, h: int | None = None, msg: str = "",
+           view: str = "", line: int | None = None):
     with db.connection() as conn:
         s = repo.get_source(conn, sid) or _404("Quelle nicht gefunden")
         p = repo.get_project(conn, s["project_id"])
@@ -487,12 +662,33 @@ def source(request: Request, sid: int, t: float | None = None, h: int | None = N
         active = repo.active_job(conn, sid)
         versions = evidence.list_versions(conn, sid)
         varts = evidence.artifacts_by_version(conn, sid)
+        sc = None
+        if s["kind"] == "scan":
+            sc = {"pages": scan.pages(conn, sid), "lines": scan.lines_by_page(conn, sid),
+                  "regions": scan.regions(conn, source_id=sid), "stats": scan.stats(conn, sid)}
+            for x in hls:
+                x["cite"] = scan.cite(scan.locate(conn, sid, x["start_offset"]))
     latest_arts = {a["kind"]: a for v in reversed(versions) for a in varts.get(v["id"], [])}
     blocks = render_blocks(s["text"], hls, segments)
+    if sc is not None:
+        # Lesefassung: Seitenwechsel markieren, jede Zeile kennt ihre Stelle im Bild
+        by_off = {ln["char_offset"]: ln for lns in sc["lines"].values() for ln in lns
+                  if ln["char_offset"] is not None}
+        labels = {pg["id"]: pg["label"] or f"Seite {pg['n']}" for pg in sc["pages"]}
+        last = None
+        for b in blocks:
+            ln = by_off.get(b["offset"])
+            if ln:
+                b["line"] = ln
+                if ln["page_id"] != last:
+                    b["page_head"] = labels.get(ln["page_id"])
+                    last = ln["page_id"]
+        if view not in ("zeilen", "lesen", "faksimile"):
+            view = "zeilen" if sc["stats"]["lines"] else "faksimile"
     return render(request, "source.html", s=s, project=p, blocks=blocks, highlights=hls,
                   orphans=orphans, htags=htags, tags=tags, jobs=jobs, segments=segments, active=active,
                   versions=versions, varts=varts, latest_arts=latest_arts,
-                  start_time=t, focus=h, msg=msg)
+                  start_time=t, focus=h, msg=msg, sc=sc, view=view, focus_line=line)
 
 
 @app.get("/s/{sid}/state")
@@ -552,7 +748,15 @@ def rerun(sid: int, action: str, whisper_model: str = Form("")):
     """Abruf wiederholen, als Medium laden, neu transkribieren oder abbrechen."""
     with db.connection() as conn:
         s = repo.get_source(conn, sid) or _404()
-        if action == "retry":
+        if action == "retry" and s["kind"] == "scan":
+            last = conn.execute(
+                """SELECT type, options FROM jobs WHERE source_id = ? AND type IN ('scan_import', 'scan_ocr')
+                   AND status = 'failed' ORDER BY id DESC LIMIT 1""", (sid,)).fetchone()
+            if last is None:
+                return back(f"/s/{sid}", msg="Nichts zu wiederholen.")
+            import json
+            repo.enqueue_job(conn, sid, last["type"], json.loads(last["options"] or "{}"))
+        elif action == "retry":
             job = {"web": "web", "video": "media", "audio": "media"}.get(s["kind"], "file")
             if job == "media" and not s["url"]:
                 job = "file"
@@ -719,6 +923,87 @@ def api_delete_highlight(hid: int):
     return {"ok": True}
 
 
+# ------------------------------------------------------------ Scans (JSON)
+
+class BoxIn(BaseModel):
+    page_id: int
+    x: float
+    y: float
+    w: float
+    h: float
+    text: str = ""
+    label: str = ""
+    note: str = ""
+
+
+class LinePatch(BaseModel):
+    text: str | None = None
+    status: str | None = None
+    uncertain: bool | None = None
+    translation: str | None = None
+
+
+class RegionPatch(BaseModel):
+    label: str | None = None
+    note: str | None = None
+
+
+def _json_error(e: Exception):
+    return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/scan/lines")
+def api_add_line(body: BoxIn):
+    try:
+        with db.connection() as conn:
+            lid = scan.add_line(conn, body.page_id, body.x, body.y, body.w, body.h, body.text)
+    except ValueError as e:
+        return _json_error(e)
+    return {"id": lid}
+
+
+@app.patch("/api/scan/lines/{lid}")
+def api_patch_line(lid: int, body: LinePatch):
+    try:
+        with db.connection() as conn:
+            ln = scan.update_line(conn, lid, **body.model_dump(exclude_unset=True))
+    except ValueError as e:
+        return _json_error(e)
+    return {"id": ln["id"], "text": ln["text"], "status": ln["status"], "uncertain": bool(ln["uncertain"]),
+            "origin": ln["origin"]}
+
+
+@app.delete("/api/scan/lines/{lid}")
+def api_delete_line(lid: int):
+    with db.connection() as conn:
+        scan.delete_line(conn, lid)
+    return {"ok": True}
+
+
+@app.post("/api/scan/regions")
+def api_add_region(body: BoxIn):
+    try:
+        with db.connection() as conn:
+            rid = scan.add_region(conn, body.page_id, body.x, body.y, body.w, body.h, body.label, body.note)
+    except ValueError as e:
+        return _json_error(e)
+    return {"id": rid}
+
+
+@app.patch("/api/scan/regions/{rid}")
+def api_patch_region(rid: int, body: RegionPatch):
+    with db.connection() as conn:
+        scan.update_region(conn, rid, **body.model_dump(exclude_unset=True))
+    return {"ok": True}
+
+
+@app.delete("/api/scan/regions/{rid}")
+def api_delete_region(rid: int):
+    with db.connection() as conn:
+        scan.delete_region(conn, rid)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------ Suche
 
 @app.get("/search", response_class=HTMLResponse)
@@ -731,6 +1016,8 @@ def search(request: Request, q: str = "", project: int | None = None):
                 params["t"] = round(r["time"], 2)
             if r["kind"] == "highlight":
                 params["h"] = r["ref_id"]
+            if r["kind"] == "line":
+                params["line"] = r["ref_id"]
             r["href"] = f"/s/{r['source_id']}" + (("?" + urlencode(params)) if params else "") + (
                 f"#hl-{r['ref_id']}" if r["kind"] == "highlight" else "")
         projects = repo.list_projects(conn)

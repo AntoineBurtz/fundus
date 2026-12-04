@@ -18,9 +18,10 @@
   <li class="result rk-{{ r.kind }}">
     <a href="{{ r.href }}">
       <div class="r-head">
-        <span class="kind-badge">{{ {'source': KINDS[r.source_kind], 'segment': 'Transkript', 'highlight': 'Markierung'}[r.kind] }}</span>
+        <span class="kind-badge">{{ {'source': KINDS[r.source_kind], 'segment': 'Transkript', 'highlight': 'Markierung', 'line': 'Zeile im Scan'}[r.kind] }}</span>
         <b>{{ r.title_hl|snippet }}</b>
         {% if r.time is not none %}<span class="tcode">{{ r.time|timecode }}</span>{% endif %}
+        {% if r.where %}<span class="tcode">{{ r.where }}</span>{% endif %}
       </div>
       <p class="snip {% if r.kind == 'highlight' %}quote c-{{ (r.color or 'gelb')|cslug }}{% endif %}">{{ r.snippet|snippet }}</p>
       {% if not project %}<span class="soft">{{ r.project_name }}</span>{% endif %}

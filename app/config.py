@@ -64,6 +64,22 @@ SOCIAL_TIMEOUT = int(_env("FUNDUS_SOCIAL_TIMEOUT", "1200"))
 # Archiv nachladen (alle bisherigen Beiträge) kann wegen Wartezeiten Stunden dauern
 SOCIAL_BACKFILL_TIMEOUT = int(_env("FUNDUS_SOCIAL_BACKFILL_TIMEOUT", "21600"))
 
+# ---- Scans und Handschriften
+TESSERACT_CMD = _env("FUNDUS_TESSERACT", "tesseract")
+OCR_TIMEOUT = int(_env("FUNDUS_OCR_TIMEOUT", "600"))          # Sekunden je Seite
+# Zeilen in Handschriften mit Kraken finden (falls installiert)
+KRAKEN_SEGMENT = _env("FUNDUS_KRAKEN", "1") == "1"
+# Python der Kraken-Umgebung (im Docker-Image /opt/kraken/bin/python). Leer =
+# Kraken im laufenden Python suchen.
+KRAKEN_PYTHON = _env("FUNDUS_KRAKEN_PYTHON", "")
+# Optional: Kraken-Erkennungsmodell für Handschrift (Pfad zu .mlmodel/.safetensors,
+# z. B. McCATMuS). Leer = Handschrift-Zeilen bleiben leer bis zur Korrektur/KI.
+KRAKEN_MODEL = _env("FUNDUS_KRAKEN_MODEL", "")
+# Auflösung beim Umwandeln von PDF-Seiten in Bilder
+SCAN_DPI = int(_env("FUNDUS_SCAN_DPI", "300"))
+# Höchstzahl Seiten pro Import (IIIF-Manifeste können ganze Bände enthalten)
+SCAN_MAX_PAGES = int(_env("FUNDUS_SCAN_MAX_PAGES", "400"))
+
 # Videos zusätzlich zum Ton behalten (braucht deutlich mehr Platz)
 KEEP_VIDEO = _env("FUNDUS_KEEP_VIDEO", "0") == "1"
 

@@ -8,6 +8,7 @@
   <div class="adder-tabs" role="tablist">
     <button type="button" class="on" data-tab="url">Link</button>
     <button type="button" data-tab="file">Datei</button>
+    <button type="button" data-tab="scan">Scan / Handschrift</button>
     <button type="button" data-tab="note">Notiz</button>
   </div>
 
@@ -44,6 +45,22 @@
       {% include "_model_select.html" %}
       <button class="btn primary">Hochladen</button>
     </div>
+  </form>
+
+  <form class="adder-pane" data-pane="scan" method="post" action="/p/{{ project.id }}/sources/scan" enctype="multipart/form-data">
+    <label class="drop">
+      <input type="file" name="files" multiple accept="image/*,.pdf,.tif,.tiff">
+      <span>Fotos oder Scans (JPG, PNG, TIFF) oder ein PDF – mehrere Bilder werden Seiten einer Quelle</span>
+    </label>
+    <input name="url" placeholder="… oder Adresse: IIIF-Manifest (z. B. Biodiversity Heritage Library, Archive), Bild- oder PDF-Link">
+    <div class="row">
+      <input name="title" placeholder="Titel, z. B. Brief de Haan an Hope, 1836">
+      <input name="pages" placeholder="Nur Seiten, z. B. 3-5" title="Bei PDFs und IIIF-Manifesten: welche Seiten übernehmen (leer = alle)">
+      <input name="event_date" placeholder="Betrifft (Datum, optional)">
+      <input name="tags" placeholder="Tags, durch Komma getrennt">
+    </div>
+    {% include "_scan_mode.html" %}
+    <div class="row"><button class="btn primary">Scan anlegen</button></div>
   </form>
 
   <form class="adder-pane" data-pane="note" method="post" action="/p/{{ project.id }}/sources/note">

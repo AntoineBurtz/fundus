@@ -15,6 +15,7 @@ Selbst gehostete Plattform zum **Sammeln, Sichern, Einordnen und Darstellen** vo
 | **Videos & Podcasts** | Download per yt-dlp (YouTube, Mediatheken, ARD Audiothek, SoundCloud, direkte MP3/MP4 …). Vorhandene Untertitel werden direkt als Transkript übernommen, sonst lokale Transkription mit Whisper – jeweils mit Zeitstempeln |
 | **Transkription auf CPU** | Modell pro Quelle wählbar, Fortschritt mit Restzeit, Abbrechen, eigene Warteschlange (Webseiten warten nie hinter einem langen Podcast) |
 | **Dateien** | PDF, Word, Text, HTML, Audio, Video, Bilder hochladen |
+| **Scans & Handschriften** | Fotos, Scans, PDFs oder IIIF-Manifeste (BHL, Archive) als Seiten importieren. Zeilen werden erkannt (Druck: Tesseract, Handschrift: Kraken); unter jeder Bildzeile steht der maschinenlesbare Text zum Korrigieren. Lesefassung zum Markieren und Zitieren mit Seite + Zeile, Faksimile mit eingezeichneten Zeilen, Bildausschnitte für den Schriftvergleich, Export als TXT und PAGE-XML |
 | **Notizen** | Eigene Notizen (Telefonate, Beobachtungen) als vollwertige Quelle |
 | **Zeitliche Einordnung** | Drei getrennte Daten: *veröffentlicht*, *gesichert* (automatisch), *betrifft* (Ereignisdatum, auch als Zeitraum). Unvollständige Daten wie „2019“ oder „03.2019“ sind erlaubt |
 | **Markieren** | Text auswählen → Farbe wählen. Notiz, Tags und eigenes Datum je Markierung. In Transkripten mit Timecode |
@@ -105,6 +106,10 @@ Technik: [gallery-dl](https://github.com/mikf/gallery-dl). Instagram funktionier
 | `FUNDUS_NOTIFY_URL` | *(leer)* | ntfy-Topic oder JSON-Webhook für Änderungsmeldungen |
 | `FUNDUS_BASE_URL` | *(leer)* | Adresse von Fundus, z. B. `http://unraid:8000`, für Links in Meldungen |
 | `FUNDUS_SOCIAL_USER_AGENT` | *(leer)* | User-Agent des Browsers, aus dem die Social-Media-Cookies stammen |
+| `FUNDUS_KRAKEN` | `1` | Zeilen in Handschriften mit Kraken finden; `0` = aus (Zeilen von Hand ziehen) |
+| `FUNDUS_KRAKEN_MODEL` | *(leer)* | Pfad zu einem Kraken-Erkennungsmodell (z. B. McCATMuS), dann liest Kraken auch den Text der Handschrift-Zeilen |
+| `FUNDUS_SCAN_DPI` | `300` | Auflösung beim Umwandeln von PDF-Seiten in Bilder |
+| `FUNDUS_SCAN_MAX_PAGES` | `400` | Höchstzahl Seiten pro Import (IIIF-Manifeste enthalten oft ganze Bände) |
 | `FUNDUS_USER` / `FUNDUS_PASSWORD` | `fundus` / *(leer)* | Einfacher Zugangsschutz; leer = aus |
 
 ## Transkription ohne Grafikkarte
@@ -115,6 +120,26 @@ Technik: [gallery-dl](https://github.com/mikf/gallery-dl). Instagram funktionier
 4. **Eigene Spur:** Transkriptionen laufen nacheinander in einer separaten Warteschlange. Webseiten, Uploads und Downloads werden parallel weiter verarbeitet.
 
 Laufende Transkriptionen zeigen Fortschritt und Restzeit und lassen sich abbrechen. Nach einem Neustart des Containers werden unterbrochene Jobs automatisch neu gestartet.
+
+## Scans und Handschriften
+
+Neue Quelle über **Scan / Handschrift**: Fotos, Scans oder ein PDF hochladen – oder die Adresse eines **IIIF-Manifests** angeben (Biodiversity Heritage Library, Internet Archive, viele Bibliotheken und Museen). Bei PDFs und Manifesten lassen sich Seiten wählen („336-338“). Die Originale werden wie jede Quelle mit Prüfsumme und Zeitstempel gesichert.
+
+| Art | Zeilen | Text |
+|---|---|---|
+| **Druck** | Tesseract | Tesseract (Sprachen wählbar: Englisch, Deutsch, Latein, Französisch, Niederländisch, Italienisch, Japanisch, Fraktur) |
+| **Handschrift** | Kraken (Grundlinie + Umriss) | von Hand darunter tippen – oder mit `FUNDUS_KRAKEN_MODEL`; KI-Lesen folgt |
+| **Ohne Erkennung** | im Faksimile von Hand ziehen | von Hand |
+
+Drei Ansichten je Quelle:
+
+- **Zeilen** – Bildstreifen der Zeile, darunter der Text. `Enter` speichert und springt weiter, `Strg+Enter` markiert die Zeile als *geprüft*. Unsichere Lesungen bekommen ein **?** (und im Text z. B. `[Z?]`).
+- **Lesefassung** – nur der Text mit Seitenwechseln. Markieren wie überall; Zitate und das Dossier tragen „S. 2, Z. 5“ bzw. die eigene Seitenbezeichnung („fol. 12r“). Doppelklick springt zur Bildzeile.
+- **Faksimile** – ganze Seiten mit eingezeichneten Zeilen (grün = geprüft, gelb = unsicher). Zeilen von Hand ziehen, **Ausschnitte markieren** (Etikett, Wort, Unterschrift) und unter *Ausschnitte* auf Projektebene in gleicher Höhe nebeneinanderlegen – für den Schriftvergleich.
+
+Die Suche findet jede Zeile einzeln und springt zur Stelle im Bild. Historische Schreibweisen werden dabei vereinheitlicht: `ſ`→`s`, `æ`→`ae`, Ligaturen, Umlaute/Akzente (`Japönia` wird mit „japonia“ gefunden). Export: **TXT** (mit Zeilennummern) und **PAGE-XML** für Transkribus/eScriptorium.
+
+Kraken läuft im Image in einer eigenen Python-Umgebung mit CPU-PyTorch (~1 GB). Wer keine Handschriften braucht, baut mit `--build-arg WITH_KRAKEN=0`. Zeilensuche auf der CPU: grob 10–20 Sekunden pro Seite.
 
 ## Aufbau
 
@@ -129,7 +154,9 @@ app/
   tsa.py           RFC-3161-Zeitstempel
   diff.py          Vergleich zweier Fassungen
   social.py        Beobachtete Accounts, Cookies der Recherche-Konten
+  scan.py          Scans: Seiten, Zeilen, Ausschnitte, Lesefassung, PAGE-XML
   ingest/          web.py · media.py · transcribe.py · files.py · capture.py · watch.py · accounts.py
+                   scan.py (Import, Erkennung) · htr.py (Tesseract, Kraken) · kraken_run.py
   templates/       Jinja2-Vorlagen
   static/          CSS + JS (kein Build-Schritt)
 tests/
