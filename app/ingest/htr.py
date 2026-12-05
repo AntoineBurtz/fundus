@@ -95,6 +95,51 @@ def parse_tesseract_tsv(tsv: str, cjk: bool = False) -> list[dict]:
     return out
 
 
+def line_image(page_path: Path, box: tuple[int, int, int, int], pad: float = 0.25,
+               min_height: int = 0, max_width: int = 0):
+    """Bildausschnitt einer Zeile (PIL-Bild) mit etwas Rand oben/unten und links/rechts."""
+    from PIL import Image
+
+    x, y, w, h = box
+    with Image.open(page_path) as im:
+        im = im.convert("RGB") if im.mode not in ("RGB", "L") else im
+        dy, dx = int(h * pad), int(h * pad * 0.6)
+        crop = im.crop((max(0, x - dx), max(0, y - dy), min(im.width, x + w + dx), min(im.height, y + h + dy)))
+        crop.load()
+    if min_height and crop.height < min_height:
+        f = min_height / crop.height
+        crop = crop.resize((max(1, int(crop.width * f)), min_height), Image.LANCZOS)
+    if max_width and crop.width > max_width:
+        f = max_width / crop.width
+        crop = crop.resize((max_width, max(1, int(crop.height * f))), Image.LANCZOS)
+    return crop
+
+
+def tesseract_line(image, langs: list[str]) -> tuple[str, float | None]:
+    """Eine einzelne Zeile (PIL-Bild) lesen – z. B. mit einer anderen Sprache."""
+    import tempfile
+
+    if not tesseract_available():
+        raise RuntimeError("Tesseract ist nicht installiert")
+    have = tesseract_languages()
+    use = [lang for lang in langs if lang in have] or (["eng"] if "eng" in have else [])
+    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+        image.save(tmp.name)
+        cmd = [config.TESSERACT_CMD, tmp.name, "stdout", "--psm", "7"]
+        if use:
+            cmd += ["-l", "+".join(use)]
+        cmd.append("tsv")
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=config.OCR_TIMEOUT)
+    if res.returncode != 0:
+        raise RuntimeError(f"Tesseract: {res.stderr.strip()[:500]}")
+    found = parse_tesseract_tsv(res.stdout, cjk=any(lang.startswith(("jpn", "chi")) for lang in use))
+    if not found:
+        return "", None
+    text = " ".join(ln["text"] for ln in found)
+    confs = [ln["confidence"] for ln in found if ln["confidence"] is not None]
+    return text, (sum(confs) / len(confs) if confs else None)
+
+
 # ---------------------------------------------------------------- Kraken
 
 KRAKEN_SCRIPT = Path(__file__).with_name("kraken_run.py")

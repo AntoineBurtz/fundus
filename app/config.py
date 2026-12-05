@@ -80,6 +80,17 @@ SCAN_DPI = int(_env("FUNDUS_SCAN_DPI", "300"))
 # Höchstzahl Seiten pro Import (IIIF-Manifeste können ganze Bände enthalten)
 SCAN_MAX_PAGES = int(_env("FUNDUS_SCAN_MAX_PAGES", "400"))
 
+# ---- KI-Anbieter (OpenAI-kompatibel: OpenRouter, OpenAI, Ollama, LM Studio …)
+# Lässt sich auch in der Oberfläche unter Einstellungen eintragen.
+AI_URL = _env("FUNDUS_AI_URL", "")                  # z. B. https://openrouter.ai/api/v1
+AI_KEY = _env("FUNDUS_AI_KEY", "")
+AI_MODEL = _env("FUNDUS_AI_MODEL", "")              # Text, z. B. für Übersetzungen
+AI_VISION_MODEL = _env("FUNDUS_AI_VISION_MODEL", "")  # Bild → Text; leer = AI_MODEL
+AI_TARGET_LANG = _env("FUNDUS_AI_TARGET_LANG", "Deutsch")
+AI_TIMEOUT = float(_env("FUNDUS_AI_TIMEOUT", "180"))
+# Zeilen je Übersetzungsanfrage
+AI_TRANSLATE_CHUNK = int(_env("FUNDUS_AI_TRANSLATE_CHUNK", "40"))
+
 # Videos zusätzlich zum Ton behalten (braucht deutlich mehr Platz)
 KEEP_VIDEO = _env("FUNDUS_KEEP_VIDEO", "0") == "1"
 

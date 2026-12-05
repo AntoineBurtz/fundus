@@ -88,7 +88,7 @@ def _image_page(source_id: int, src: Path) -> tuple[Path, int, int]:
         return dest, img.width, img.height
 
 
-def _pdf_pages(source_id: int, pdf: Path, pages_spec: str, job: JobContext) -> list[tuple[Path, int, int, str]]:
+def _pdf_pages(source_id: int, pdf: Path, pages_spec: str, job: JobContext) -> list[tuple[Path, int, int, str, int]]:
     import pypdfium2 as pdfium
 
     doc = pdfium.PdfDocument(str(pdf))
@@ -103,7 +103,7 @@ def _pdf_pages(source_id: int, pdf: Path, pages_spec: str, job: JobContext) -> l
                 img = img.convert("RGB")
             dest = _next_name(source_id, ".jpg")
             img.save(dest, "JPEG", quality=90)
-            out.append((dest, img.width, img.height, f"{pdf.name}, Seite {n}"))
+            out.append((dest, img.width, img.height, f"{pdf.name}, Seite {n}", n))
         return out
     finally:
         doc.close()
@@ -191,7 +191,8 @@ def import_scan(source_id: int, job: JobContext):
     with connection() as conn:
         src = repo.get_source(conn, source_id)
     originals: list[Path] = []
-    new_pages: list[tuple[Path, int, int, str, str]] = []  # Pfad, B, H, Herkunft, Bezeichnung
+    # Pfad, B, H, Herkunft, Bezeichnung, Seitennummer im Dokument (PDF/IIIF) bzw. Position
+    new_pages: list[tuple[Path, int, int, str, str, int]] = []
     folder = repo.source_dir(source_id)
 
     if opts.get("iiif"):
@@ -215,7 +216,7 @@ def import_scan(source_id: int, job: JobContext):
             f = _download(c["url"], folder / "original", f"bild-{n:04d}")
             originals.append(f)
             p, w, h = _image_page(source_id, f)
-            new_pages.append((p, w, h, c["url"], c["label"]))
+            new_pages.append((p, w, h, c["url"], c["label"], n))
     else:
         files = [config.FILES_DIR / rel for rel in opts.get("files", [])]
         if opts.get("url"):
@@ -227,17 +228,17 @@ def import_scan(source_id: int, job: JobContext):
         for f in files:
             originals.append(f)
             if f.suffix.lower() == ".pdf":
-                for p, w, h, origin in _pdf_pages(source_id, f, opts.get("pages", ""), job):
-                    new_pages.append((p, w, h, origin, ""))
+                for p, w, h, origin, n in _pdf_pages(source_id, f, opts.get("pages", ""), job):
+                    new_pages.append((p, w, h, origin, "", n))
             else:
                 p, w, h = _image_page(source_id, f)
-                new_pages.append((p, w, h, f.name, ""))
+                new_pages.append((p, w, h, f.name, "", len(new_pages) + 1))
 
     if not new_pages:
         raise ValueError("Keine Seiten gefunden")
     with connection() as conn:
         page_ids = [scan.add_page(conn, source_id, _rel(p), w, h, sha256_file(p), origin, label)
-                    for p, w, h, origin, label in new_pages]
+                    for p, w, h, origin, label, _ in new_pages]
         reason = "erstsicherung" if not evidence.list_versions(conn, source_id) else "manuell"
         vid, _, _ = evidence.create_version(conn, source_id, reason, title=src["title"],
                                             note=f"{len(new_pages)} Seite(n) importiert")
@@ -247,7 +248,11 @@ def import_scan(source_id: int, job: JobContext):
             repo.update_source(conn, source_id, content_hash=sha256_file(originals[0]))
     follow: list = [("seal", {"version_id": vid})]
     mode = opts.get("mode") or src["scan_mode"] or "handschrift"
-    if mode != "ohne":
+    # Große PDFs: alle Seiten übernehmen, aber erst einmal nur ausgewählte erkennen
+    if opts.get("ocr_pages"):
+        wanted = set(parse_ranges(opts["ocr_pages"], max(n for *_, n in new_pages)))
+        page_ids = [pid for pid, (*_, n) in zip(page_ids, new_pages) if n in wanted]
+    if mode != "ohne" and page_ids:
         follow.append(("scan_ocr", {"mode": mode, "langs": opts.get("langs") or [],
                                     "page_ids": page_ids}))
     return follow
@@ -295,4 +300,123 @@ def recognize(source_id: int, job: JobContext):
         repo.update_source(conn, source_id, **fields)
     if skipped:
         job.progress(1, f"{skipped} Seite(n) mit geprüften Zeilen übersprungen", force=True)
+    return None
+
+
+# ---------------------------------------------------------------- Zeilen nachbearbeiten
+
+def _target_lines(conn, source_id: int, opts: dict) -> list:
+    return scan.select_lines(conn, source_id, opts.get("line_ids") or None, opts.get("page_ids") or None)
+
+
+def reread_lines(source_id: int, job: JobContext):
+    """Ausgewählte Zeilen einzeln neu lesen – Tesseract mit gewählten Sprachen (z. B. Latein)."""
+    opts = job.options
+    langs = [lang for lang in opts.get("langs") or [] if lang in scan.LANGUAGES] or ["eng"]
+    with connection() as conn:
+        todo = [ln for ln in _target_lines(conn, source_id, opts)
+                if opts.get("include_checked") or ln["status"] != "geprüft"]
+        pages = {p["id"]: p for p in scan.pages(conn, source_id)}
+    have = htr.tesseract_languages()
+    engine = f"{htr.tesseract_engine_name([x for x in langs if x in have] or langs)}, Zeile neu gelesen"
+    for i, ln in enumerate(todo):
+        job.progress(i / max(1, len(todo)), f"Zeile {i + 1} von {len(todo)} wird gelesen")
+        img = htr.line_image(config.FILES_DIR / pages[ln["page_id"]]["path"],
+                             (ln["x"], ln["y"], ln["w"], ln["h"]), pad=0.12, min_height=64)
+        text, conf = htr.tesseract_line(img, langs)
+        with connection() as conn:
+            scan.set_reading(conn, ln["id"], text, engine, conf)
+    with connection() as conn:
+        scan.rebuild_text(conn, source_id)
+    return None
+
+
+def ki_read_lines(source_id: int, job: JobContext):
+    """Zeilen von einem Bild-Sprachmodell lesen lassen (Handschrift, schwierige Drucke)."""
+    import io
+
+    from .. import ai
+
+    opts = job.options
+    s = ai.settings()
+    with connection() as conn:
+        src = repo.get_source(conn, source_id)
+        todo = [ln for ln in _target_lines(conn, source_id, opts)
+                if opts.get("include_checked") or ln["status"] != "geprüft"]
+        if opts.get("only_empty"):
+            todo = [ln for ln in todo if not ln["text"]]
+        pages = {p["id"]: p for p in scan.pages(conn, source_id)}
+    langs = ", ".join(scan.LANGUAGES.get(x, x) for x in (src["language"] or "").split(",") if x)
+    origin = f"KI ({s['vision_model']})"
+    failed = 0
+    for i, ln in enumerate(todo):
+        job.progress(i / max(1, len(todo)), f"KI liest Zeile {i + 1} von {len(todo)}")
+        img = htr.line_image(config.FILES_DIR / pages[ln["page_id"]]["path"],
+                             (ln["x"], ln["y"], ln["w"], ln["h"]), pad=0.2, max_width=1600)
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        try:
+            text = ai.read_line(buf.getvalue(), "image/png", langs, ln["text"], s=s)
+        except ai.AIError:
+            failed += 1
+            if failed >= 3 and failed > i // 2:
+                raise
+            continue
+        with connection() as conn:
+            scan.set_reading(conn, ln["id"], text, origin)
+    with connection() as conn:
+        scan.rebuild_text(conn, source_id)
+    if failed:
+        raise RuntimeError(f"{failed} von {len(todo)} Zeilen konnte die KI nicht lesen – erneut versuchen")
+    return None
+
+
+def ki_translate(source_id: int, job: JobContext):
+    """Zeilen übersetzen – seitenweise, mit den Nachbarzeilen als Zusammenhang."""
+    from .. import ai
+
+    opts = job.options
+    s = ai.settings()
+    target = opts.get("target") or s["target_lang"]
+    explicit = bool(opts.get("line_ids"))
+    with connection() as conn:
+        src = repo.get_source(conn, source_id)
+        all_lines = scan.lines(conn, source_id)
+        chosen = {ln["id"] for ln in _target_lines(conn, source_id, opts)}
+    by_page: dict[int, list] = {}
+    for ln in all_lines:
+        by_page.setdefault(ln["page_id"], []).append(ln)
+    origin = f"KI ({s['model']})" + ("" if target == "Deutsch" else f", {target}")
+    batches = []
+    for page_lines in by_page.values():
+        idx = [i for i, ln in enumerate(page_lines) if ln["id"] in chosen and ln["text"]
+               and (explicit or opts.get("overwrite") or not ln["translation"])]
+        # zusammenhängende Stücke von höchstens AI_TRANSLATE_CHUNK Zeilen
+        chunk: list[int] = []
+        for i in idx:
+            if chunk and (i != chunk[-1] + 1 and i - chunk[-1] > 3 or len(chunk) >= config.AI_TRANSLATE_CHUNK):
+                batches.append((page_lines, chunk))
+                chunk = []
+            chunk.append(i)
+        if chunk:
+            batches.append((page_lines, chunk))
+    total = sum(len(c) for _, c in batches)
+    done = 0
+    for page_lines, chunk in batches:
+        job.progress(done / max(1, total), f"Übersetze Zeilen {done + 1}–{done + len(chunk)} von {total}")
+        a, b = chunk[0], chunk[-1]
+        span = page_lines[a:b + 1]          # Lücken mitschicken, damit Sätze zusammenhängen
+        texts = [ln["text"] for ln in span]
+        out = ai.translate_lines(
+            texts, target,
+            context_before=[ln["text"] for ln in page_lines[max(0, a - 3):a] if ln["text"]],
+            context_after=[ln["text"] for ln in page_lines[b + 1:b + 4] if ln["text"]],
+            title=src["title"], s=s)
+        targets = {page_lines[i]["id"] for i in chunk}
+        with connection() as conn:
+            for ln, tr in zip(span, out):
+                if ln["id"] in targets and tr is not None:
+                    scan.set_translation(conn, ln["id"], tr, origin)
+        done += len(chunk)
+    job.progress(1, "Übersetzung gespeichert", force=True)
     return None

@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}Thesen · {{ project.name }}{% endblock %}
+{% block mainclass %}wrap wide{% endblock %}
+{% block crumbs %}<a href="/">Recherchen</a><span>/</span><a href="/p/{{ project.id }}">{{ project.name }}</a><span>/</span><b>Thesen</b>{% endblock %}
+{% block content %}
+{% include "_project_head.html" %}
+
+{% macro tlabel(t) %}{{ TH_KINDS[t.kind] }}: {{ t.title|truncate(70) }}{% endmacro %}
+{% macro thesis_options(selected=None, exclude=None) %}
+  <option value="">–</option>
+  {% for k, label in TH_KINDS.items() %}
+  <optgroup label="{{ label }}">
+    {% for o in items.values() if o.kind == k and o.id != exclude %}
+    <option value="{{ o.id }}" {{ 'selected' if selected == o.id }}>{{ o.title|truncate(80) }}{% if o.date %} ({{ o.date|hdate }}){% endif %}</option>
+    {% endfor %}
+  </optgroup>
+  {% endfor %}
+{% endmacro %}
+
+<section class="chain-wrap">
+  {% if not items %}
+  <div class="panel chain-intro">
+    <h3>Von beiden Seiten auf die Lücke zu</h3>
+    <p>Lege an, was du sicher weißt – als <b>Befunde</b> mit Belegen aus deinen Quellen. Verbinde sie mit „führt zu“ zu einer Kette: von der <b>Herkunft</b> her (z. B. „Siebold sammelt Käfer in Japan“ → „Die Sammlung kommt nach Leiden“) und vom <b>Ergebnis</b> her (z. B. „Hope besitzt das Typusexemplar“ → „Newman beschreibt <i>P. japonica</i>“).</p>
+    <p>Wo die beiden Teile nicht zusammenkommen, zeigt Fundus eine <b>Lücke</b>. Dort legst du <b>Hypothesen</b> an – gern mehrere, die miteinander konkurrieren („de Haan schickt Doubletten an Hope“, „Hope kauft über einen Händler“). Zu jeder Hypothese sammelst du Belege dafür und dagegen und notierst, <b>was sie prüfen würde</b>. So wird aus der Lücke eine Liste konkreter Rechercheschritte.</p>
+  </div>
+  {% else %}
+  <div class="chain-head">
+    <h2>Indizienkette</h2>
+    <span class="soft">
+      {% if not chain.nodes %}Noch nichts verbunden – über „folgt auf“ / „führt zu“ entsteht die Kette.
+      {% elif chain.parts > 1 %}<b class="gap-count">{{ chain.parts }} getrennte Teile</b> – an jedem <span class="gap-q">?</span> fehlt ein Glied.
+      {% else %}Die Kette ist durchgehend verbunden.{% endif %}
+    </span>
+    <span class="legend">
+      <span class="lg befund">Befund</span><span class="lg hypothese">Hypothese</span><span class="lg frage">Offene Frage</span>
+    </span>
+  </div>
+  {% if chain.nodes %}
+  <div class="chain" role="figure" aria-label="Indizienkette">
+    <div class="chain-canvas" style="width: {{ chain.width + 20 }}px; height: {{ chain.height + 20 }}px">
+      <svg width="{{ chain.width + 20 }}" height="{{ chain.height + 20 }}" aria-hidden="true">
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"></path></marker></defs>
+        {% for e in chain.edges %}<path class="edge{{ ' hypo' if e.hypo }}{{ ' weak' if e.weak }}" d="{{ e.d }}" marker-end="url(#arr)"></path>{% endfor %}
+      </svg>
+      {% for g in chain.gaps %}
+      <a class="gap" style="left: {{ g.x }}px; top: {{ g.y }}px; width: {{ g.w }}px; height: {{ g.h }}px"
+         href="?neu=hypothese{% if g.after %}&amp;nach={{ g.after }}{% endif %}{% if g.before %}&amp;vor={{ g.before }}{% endif %}#neu"
+         title="Lücke: Hypothese anlegen, die {% if g.after %}„{{ items[g.after].title|truncate(40) }}“{% endif %} mit {% if g.before %}„{{ items[g.before].title|truncate(40) }}“{% endif %} verbindet"><span>?</span></a>
+      {% endfor %}
+      {% for n in chain.nodes %}
+      <a class="node k-{{ n.kind }} s-{{ n.status }}" href="#t-{{ n.id }}" style="left: {{ n.x }}px; top: {{ n.y }}px; width: {{ chain.w }}px; height: {{ chain.h }}px">
+        <span class="n-top"><span class="n-kind">{{ TH_KINDS[n.kind] }}</span>{% if n.date %}<span>{{ n.date|hdate }}</span>{% endif %}</span>
+        <span class="n-title">{{ n.title }}</span>
+        <span class="n-foot">
+          <span class="n-status">{{ TH_STATUSES[n.status] }}</span>
+          {% if n.pro %}<span class="pro" title="Belege dafür">▲{{ n.pro }}</span>{% endif %}
+          {% if n.contra %}<span class="contra" title="Belege dagegen">▼{{ n.contra }}</span>{% endif %}
+          {% if n.open_checks %}<span class="chk" title="Offene Prüfschritte">☐{{ n.open_checks }}</span>{% endif %}
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {% if chain.questions %}
+  <div class="loose-q">
+    <span class="soft">Offene Fragen ohne Platz in der Kette:</span>
+    {% for q in chain.questions %}<a class="chip k-frage" href="#t-{{ q }}">{{ items[q].title|truncate(70) }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+
+<div class="theses-layout">
+  <section class="thesis-list">
+    {% for t in items.values() %}
+    <article class="thesis k-{{ t.kind }} s-{{ t.status }}" id="t-{{ t.id }}">
+      <header>
+        <span class="kind-badge">{{ TH_KINDS[t.kind] }}</span>
+        <form method="post" action="/thesen/{{ t.id }}/edit" class="inline">
+          <select name="status" class="status-select s-{{ t.status }}" onchange="this.form.submit()" aria-label="Status">
+            {% for k, label in TH_STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if t.status == k }}>{{ label }}</option>{% endfor %}
+          </select>
+        </form>
+        {% if t.date %}<span class="soft">{{ t.date|hdate }}</span>{% endif %}
+        <details class="menu t-menu">
+          <summary class="linkish">bearbeiten</summary>
+          <div class="menu-body">
+            <form method="post" action="/thesen/{{ t.id }}/edit">
+              <label>Art<select name="kind">{% for k, label in TH_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if t.kind == k }}>{{ label }}</option>{% endfor %}</select></label>
+              <label>Aussage<textarea name="title" rows="2" required>{{ t.title }}</textarea></label>
+              <label>Betrifft (Zeit)<input name="date" value="{{ t.date or '' }}" placeholder="z. B. 1838 oder 1830–42"></label>
+              <label>Erläuterung<textarea name="body" rows="4">{{ t.body }}</textarea></label>
+              <button class="btn">Speichern</button>
+            </form>
+            <form method="post" action="/thesen/{{ t.id }}/delete" class="danger-zone" onsubmit="return confirm('Aussage mit Belegen und Prüfschritten löschen? (Markierungen in den Quellen bleiben.)')">
+              <button class="btn danger small">Aussage löschen</button>
+            </form>
+          </div>
+        </details>
+      </header>
+      <h3>{{ t.title }}</h3>
+      {% if t.body %}<p class="t-body">{{ t.body }}</p>{% endif %}
+
+      <div class="t-chain">
+        <div class="t-rel">
+          <span class="soft">folgt auf</span>
+          {% for b in t.before %}<form method="post" action="/thesen/{{ t.id }}/link" class="chip-form"><input type="hidden" name="before" value="{{ b }}"><input type="hidden" name="remove" value="1"><a class="chip k-{{ items[b].kind }}" href="#t-{{ b }}">{{ items[b].title|truncate(48) }}</a><button class="x" title="Verbindung lösen">×</button></form>{% endfor %}
+          <form method="post" action="/thesen/{{ t.id }}/link" class="add-link"><select name="before" onchange="this.form.submit()" aria-label="folgt auf …">{{ thesis_options(exclude=t.id) }}</select></form>
+        </div>
+        <div class="t-rel">
+          <span class="soft">führt zu</span>
+          {% for a in t.after %}<form method="post" action="/thesen/{{ t.id }}/link" class="chip-form"><input type="hidden" name="after" value="{{ a }}"><input type="hidden" name="remove" value="1"><a class="chip k-{{ items[a].kind }}" href="#t-{{ a }}">{{ items[a].title|truncate(48) }}</a><button class="x" title="Verbindung lösen">×</button></form>{% endfor %}
+          <form method="post" action="/thesen/{{ t.id }}/link" class="add-link"><select name="after" onchange="this.form.submit()" aria-label="führt zu …">{{ thesis_options(exclude=t.id) }}</select></form>
+        </div>
+        {% if t.alternatives %}
+        <div class="t-rel alt">
+          <span class="soft">konkurriert mit</span>
+          {% for a in t.alternatives %}<a class="chip k-{{ items[a].kind }}" href="#t-{{ a }}">{{ items[a].title|truncate(48) }}{% if items[a].pro or items[a].contra %} <small>▲{{ items[a].pro }} ▼{{ items[a].contra }}</small>{% endif %}</a>{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="t-grid">
+        <div class="t-evidence">
+          <h4>Belege <small>▲ {{ t.pro }} · ▼ {{ t.contra }}</small></h4>
+          {% if not t.evidence %}<p class="hint">{% if t.kind == 'befund' %}Worauf stützt sich der Befund? Markierung aus einer Quelle verknüpfen.{% else %}Noch keine Belege. Auch Gegenbelege eintragen – sie sind oft wertvoller.{% endif %}</p>{% endif %}
+          <ul class="ev-list">
+            {% for e in t.evidence %}
+            <li class="ev st-{{ e.stance }}">
+              <span class="ev-stance">{{ TH_STANCES[e.stance] }}</span>
+              {% if e.highlight_id %}
+              <a class="ev-quote" href="/s/{{ e.any_source }}?h={{ e.highlight_id }}#hl-{{ e.highlight_id }}">„{{ e.quote|truncate(220) }}“</a>
+              {% elif e.region_id %}
+              {% set c = crop(e.page_w, e.page_h, e.x, e.y, e.w, e.h) %}
+              <a class="ev-region" href="/s/{{ e.any_source }}?view=faksimile#region-{{ e.region_id }}"><span class="crop" style="aspect-ratio: {{ c.ratio }}; background-image: url('/files/{{ e.r_path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};"></span>{{ e.r_label or 'Bildausschnitt' }}</a>
+              {% elif e.source_id %}
+              <a class="ev-quote" href="/s/{{ e.source_id }}">{{ e.source_title or 'Quelle' }}</a>
+              {% endif %}
+              {% if e.highlight_id or e.region_id %}<span class="soft ev-src">{{ e.source_title }}{% if e.cite %} · {{ e.cite }}{% endif %}</span>{% endif %}
+              {% if e.note %}<span class="ev-note">{{ e.note }}</span>{% endif %}
+              <form method="post" action="/thesen/belege/{{ e.id }}" class="ev-del"><input type="hidden" name="delete" value="1"><button class="x" title="Beleg entfernen">×</button></form>
+            </li>
+            {% endfor %}
+          </ul>
+          <details class="opts">
+            <summary>Beleg hinzufügen</summary>
+            <form method="post" action="/thesen/{{ t.id }}/belege" class="stack">
+              <select name="ref" aria-label="Beleg">
+                <option value="">– nur Notiz –</option>
+                {% for title, hs in hl_by_source.items() %}
+                <optgroup label="Markierungen · {{ title|truncate(50) }}">
+                  {% for h in hs %}<option value="h{{ h.id }}">{% if cites[h.id] %}[{{ cites[h.id] }}] {% endif %}{{ h.quote|truncate(90) }}</option>{% endfor %}
+                </optgroup>
+                {% endfor %}
+                {% if regions %}
+                <optgroup label="Bildausschnitte">
+                  {% for r in regions %}<option value="r{{ r.id }}">{{ r.label or 'Ausschnitt' }} – {{ r.source_title|truncate(40) }}</option>{% endfor %}
+                </optgroup>
+                {% endif %}
+                <optgroup label="Ganze Quelle">
+                  {% for s in sources %}<option value="s{{ s.id }}">{{ (s.title or s.url or 'Ohne Titel')|truncate(80) }}</option>{% endfor %}
+                </optgroup>
+              </select>
+              <div class="row stance">
+                {% for k, label in TH_STANCES.items() %}<label class="check"><input type="radio" name="stance" value="{{ k }}" {{ 'checked' if k == 'dafür' }}> {{ label }}</label>{% endfor %}
+              </div>
+              <input name="note" placeholder="Warum? z. B. „Etikett in lateinischer Hand, nicht Newmans“">
+              <button class="btn small">Hinzufügen</button>
+            </form>
+          </details>
+        </div>
+
+        <div class="t-checks">
+          <h4>{{ 'Prüfen' if t.kind != 'befund' else 'Offene Punkte' }} <small>{{ t.open_checks }} offen</small></h4>
+          {% if not t.checks and t.kind != 'befund' %}<p class="hint">Was würde diese Annahme bestätigen oder widerlegen? Wo könnte das stehen (Archiv, Briefe, Etiketten, Kataloge)?</p>{% endif %}
+          <ul class="checks">
+            {% for c in t.checks %}
+            <li class="{{ 'done' if c.done }}">
+              <form method="post" action="/thesen/pruefen/{{ c.id }}" class="ck">
+                <input type="hidden" name="toggle" value="1">
+                <input type="checkbox" name="done" value="1" {{ 'checked' if c.done }} onchange="this.form.submit()" aria-label="erledigt">
+              </form>
+              <div class="ck-body">
+                <span>{{ c.text }}</span>
+                <form method="post" action="/thesen/pruefen/{{ c.id }}" class="ck-result">
+                  <input name="result" value="{{ c.result }}" placeholder="Ergebnis …" onchange="this.form.submit()">
+                </form>
+              </div>
+              <form method="post" action="/thesen/pruefen/{{ c.id }}"><input type="hidden" name="delete" value="1"><button class="x" title="Entfernen">×</button></form>
+            </li>
+            {% endfor %}
+          </ul>
+          <form method="post" action="/thesen/{{ t.id }}/pruefen" class="row add-check">
+            <input name="text" placeholder="z. B. De Haans Versandlisten in Oxford auf „Popillia“ durchsehen" required>
+            <button class="btn small">+</button>
+          </form>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+
+  <aside class="thesis-new" id="neu">
+    <form method="post" action="/p/{{ project.id }}/thesen" class="panel stack">
+      <h3>Neue Aussage</h3>
+      <div class="kind-pick">
+        {% for k, label in TH_KINDS.items() %}
+        <label class="kp k-{{ k }}"><input type="radio" name="kind" value="{{ k }}" {{ 'checked' if (preset.kind or 'befund') == k }}><span><b>{{ label }}</b><small>{{ TH_KIND_HINTS[k] }}</small></span></label>
+        {% endfor %}
+      </div>
+      <label>Aussage in einem Satz<textarea name="title" rows="2" required placeholder="z. B. Hope erhielt das Tier von de Haan aus Leiden" {{ 'autofocus' if preset.kind }}></textarea></label>
+      <label>Betrifft (Zeit)<input name="date" placeholder="z. B. 1838, 05.1838 oder 1830–42"></label>
+      {% if items %}
+      <div class="two">
+        <label>folgt auf<select name="after">{{ thesis_options(preset.after) }}</select></label>
+        <label>führt zu<select name="before">{{ thesis_options(preset.before) }}</select></label>
+      </div>
+      {% endif %}
+      <label>Erläuterung<textarea name="body" rows="3" placeholder="Begründung, Annahmen, Quellenlage …"></textarea></label>
+      <button class="btn primary">Anlegen</button>
+      <p class="hint">Tipp: Erst die sicheren Enden als Befunde anlegen und verbinden, dann die Lücke mit Hypothesen füllen. Markierungen aus Quellen lassen sich auch direkt in der Quelle als Beleg verknüpfen.</p>
+    </form>
+  </aside>
+</div>
+{% endblock %}

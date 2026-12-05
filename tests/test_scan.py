@@ -192,7 +192,8 @@ def test_handwriting_lines_edit_search_cite(client, fake_kraken):
         s = repo.get_source(conn, sid)
         st = scan.stats(conn, sid)
     assert s["text"] == "2guttata [Z?]\nJaponia cupreo-ænea"
-    assert st == {"lines": 2, "checked": 1, "uncertain": 1, "empty": 0}
+    assert st == {"lines": 2, "checked": 1, "uncertain": 1, "empty": 0, "translated": 0, "pages": 1,
+                  "unrecognized": 0}
 
     # Suche: findet die Zeile auch mit „ae“ und führt zur Stelle im Bild
     for q in ("aenea", "ænea", "Japonia"):

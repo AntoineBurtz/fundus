@@ -7,7 +7,7 @@ from typing import Iterator
 
 from . import config
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -235,6 +235,52 @@ CREATE TABLE IF NOT EXISTS scan_regions (
 );
 CREATE INDEX IF NOT EXISTS ix_scan_regions_source ON scan_regions(source_id);
 
+-- Thesen: Befunde, Hypothesen und offene Fragen einer Recherche, zu Ketten verbunden
+CREATE TABLE IF NOT EXISTS theses (
+    id         INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL DEFAULT 'hypothese', -- befund | hypothese | frage
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'offen',     -- belegt | gestützt | offen | fraglich | widerlegt
+    date       TEXT,                              -- worauf sich die Aussage zeitlich bezieht
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_theses_project ON theses(project_id);
+
+-- „A führt zu B“ (zeitlich oder ursächlich) – daraus entsteht die Kette
+CREATE TABLE IF NOT EXISTS thesis_links (
+    id       INTEGER PRIMARY KEY,
+    from_id  INTEGER NOT NULL REFERENCES theses(id) ON DELETE CASCADE,
+    to_id    INTEGER NOT NULL REFERENCES theses(id) ON DELETE CASCADE,
+    note     TEXT NOT NULL DEFAULT '',
+    UNIQUE (from_id, to_id)
+);
+
+-- Belege: Markierung, Bildausschnitt oder ganze Quelle – dafür oder dagegen
+CREATE TABLE IF NOT EXISTS thesis_evidence (
+    id           INTEGER PRIMARY KEY,
+    thesis_id    INTEGER NOT NULL REFERENCES theses(id) ON DELETE CASCADE,
+    stance       TEXT NOT NULL DEFAULT 'dafür',   -- dafür | dagegen | kontext
+    highlight_id INTEGER REFERENCES highlights(id) ON DELETE CASCADE,
+    region_id    INTEGER REFERENCES scan_regions(id) ON DELETE CASCADE,
+    source_id    INTEGER REFERENCES sources(id) ON DELETE CASCADE,
+    note         TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_thesis_evidence ON thesis_evidence(thesis_id);
+
+-- Prüfschritte: Was würde die Hypothese bestätigen oder widerlegen?
+CREATE TABLE IF NOT EXISTS thesis_checks (
+    id        INTEGER PRIMARY KEY,
+    thesis_id INTEGER NOT NULL REFERENCES theses(id) ON DELETE CASCADE,
+    text      TEXT NOT NULL,
+    done      INTEGER NOT NULL DEFAULT 0,
+    result    TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -267,6 +313,7 @@ MIGRATIONS = [
     ("sources", "external_id", "TEXT"),          # z. B. instagram:3412…:1
     ("sources", "account_id", "INTEGER"),
     ("sources", "scan_mode", "TEXT"),            # handschrift | druck | ohne
+    ("scan_lines", "translation_origin", "TEXT"), # z. B. "KI (gpt-4o-mini)" oder "von Hand"
 ]
 
 # Indizes auf nachträglich hinzugefügten Spalten
@@ -306,3 +353,15 @@ def connection() -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str | None) -> None:
+    if value is None:
+        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+    else:
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
