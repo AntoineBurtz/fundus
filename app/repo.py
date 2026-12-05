@@ -545,14 +545,17 @@ def search(
 
 # Transkriptionen sind langsam (CPU) und laufen deshalb in einer eigenen Spur,
 # damit Webseiten und Downloads nicht stundenlang warten müssen.
-HEAVY_JOBS = ("transcribe", "scan_ocr")
+HEAVY_JOBS = ("transcribe", "scan_ocr", "scan_reread")
 # Social-Media-Abrufe warten absichtlich zwischen Anfragen und laufen deshalb
 # ebenfalls in einer eigenen Spur.
 SOCIAL_JOBS = ("account",)
+# KI-Anfragen (Übersetzen, Zeilen lesen) warten aufs Netz, nicht auf die CPU
+AI_JOBS = ("ki_translate", "ki_read")
 LANES = {
-    "schnell": ("NOT IN", HEAVY_JOBS + SOCIAL_JOBS),
+    "schnell": ("NOT IN", HEAVY_JOBS + SOCIAL_JOBS + AI_JOBS),
     "langsam": ("IN", HEAVY_JOBS),
     "social": ("IN", SOCIAL_JOBS),
+    "ki": ("IN", AI_JOBS),
 }
 
 

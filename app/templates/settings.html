@@ -5,6 +5,33 @@
 <section class="settings">
   <h1>Einstellungen</h1>
 
+  <h2 id="ki">KI-Anbieter</h2>
+  <p class="lede">Für Übersetzungen und zum Lesen schwieriger Zeilen (Handschrift, lateinische Drucke). Geht mit jedem Dienst, der die OpenAI-Schnittstelle anbietet – z. B. <b>OpenRouter</b> (viele Modelle, ein Schlüssel) oder lokal <b>Ollama</b> / LM Studio auf einem eigenen Rechner.</p>
+  <div class="panel ki-panel">
+    <p class="{{ 'tsa ok' if ki_ready else 'tsa missing' }}">{{ '✓ Eingerichtet: ' ~ ki.model if ki_ready else 'Noch nicht eingerichtet' }}{% if ki_ready and ki.vision_model != ki.model %} · Bilder: {{ ki.vision_model }}{% endif %}</p>
+    <form method="post" action="/einstellungen/ki" class="stack">
+      <label>Adresse (Basis-URL)
+        <input name="base_url" value="{{ ki.base_url }}" placeholder="https://openrouter.ai/api/v1" list="ki-presets">
+        <datalist id="ki-presets">{% for url, label in ki_presets.items() %}<option value="{{ url }}">{{ label }}</option>{% endfor %}<option value="http://SERVER:11434/v1">Ollama (Adresse anpassen)</option></datalist>
+      </label>
+      <label>API-Schlüssel
+        <input name="api_key" type="password" autocomplete="off" placeholder="{{ '•••••••• (gespeichert – leer lassen, um ihn zu behalten)' if ki.api_key else 'bei Ollama leer lassen' }}">
+      </label>
+      {% if ki.api_key %}<label class="check"><input type="checkbox" name="clear_key" value="1"> gespeicherten Schlüssel löschen</label>{% endif %}
+      <div class="two">
+        <label>Modell für Text (Übersetzen)<input name="model" value="{{ ki.model }}" placeholder="z. B. openai/gpt-4o-mini oder qwen2.5:14b"></label>
+        <label>Modell für Bilder (Zeilen lesen)<input name="vision_model" value="{{ ki.vision_model if ki.vision_model != ki.model else '' }}" placeholder="leer = wie Text; z. B. google/gemini-2.5-flash"></label>
+      </div>
+      <label>Zielsprache für Übersetzungen<input name="target_lang" value="{{ ki.target_lang }}"></label>
+      <div class="row">
+        <button class="btn primary">Speichern</button>
+        <button class="btn" name="test" value="1">Speichern und testen</button>
+      </div>
+    </form>
+    <p class="hint">Gesendet wird nur, was du ausdrücklich anstößt: der Text der Zeilen zum Übersetzen bzw. das Bild einer einzelnen Zeile zum Lesen. Bei vertraulichen Recherchen ein lokales Modell nehmen. Der Schlüssel liegt in der Fundus-Datenbank; alternativ über <code>FUNDUS_AI_URL</code>, <code>FUNDUS_AI_KEY</code>, <code>FUNDUS_AI_MODEL</code> setzen.</p>
+    <p class="hint">Zum Lesen von Zeilen braucht es ein Modell, das Bilder versteht (z. B. Gemini, GPT-4o, Claude, Qwen2.5-VL). Für Übersetzungen alter englischer und lateinischer Texte reicht meist ein kleines, günstiges Modell.</p>
+  </div>
+
   <h2>Recherche-Konten für Social Media</h2>
   <p class="lede">Stories gibt es nur mit Anmeldung. Fundus nutzt dafür die Cookies eines <b>eigenen Recherche-Kontos</b> – nie deines privaten Kontos, denn automatisierte Abrufe können zur Sperrung führen.</p>
 

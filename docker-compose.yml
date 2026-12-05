@@ -31,6 +31,11 @@ services:
       FUNDUS_NOTIFY_URL: ""
       # Adresse von Fundus im Heimnetz, für Links in Benachrichtigungen
       FUNDUS_BASE_URL: ""
+      # KI-Anbieter für Übersetzen/Lesen (auch in der Oberfläche einstellbar)
+      # FUNDUS_AI_URL: "https://openrouter.ai/api/v1"
+      # FUNDUS_AI_KEY: ""
+      # FUNDUS_AI_MODEL: "openai/gpt-4o-mini"
+      # FUNDUS_AI_VISION_MODEL: "google/gemini-2.5-flash"
       # Zugangsschutz – unbedingt setzen, wenn von außen erreichbar
       FUNDUS_USER: fundus
       FUNDUS_PASSWORD: ""

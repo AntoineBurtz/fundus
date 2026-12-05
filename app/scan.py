@@ -175,7 +175,10 @@ def update_line(conn: sqlite3.Connection, line_id: int, **fields: Any) -> sqlite
     if "uncertain" in fields and fields["uncertain"] is not None:
         data["uncertain"] = 1 if fields["uncertain"] else 0
     if "translation" in fields and fields["translation"] is not None:
-        data["translation"] = str(fields["translation"]).strip() or None
+        data["translation"] = " ".join(str(fields["translation"]).split()) or None
+        if data["translation"] != ln["translation"]:
+            data["translation_origin"] = fields.get("translation_origin") or (
+                "von Hand" if data["translation"] else None)
     if not data:
         return ln
     if "text" in data and data["text"] != ln["text"] and ln["origin"] != "von Hand" \
@@ -186,6 +189,77 @@ def update_line(conn: sqlite3.Connection, line_id: int, **fields: Any) -> sqlite
     if "text" in data and data["text"] != ln["text"]:
         rebuild_text(conn, ln["source_id"])
     return get_line(conn, line_id)
+
+
+def set_reading(conn: sqlite3.Connection, line_id: int, text: str, origin: str,
+                confidence: float | None = None) -> None:
+    """Neue maschinelle Lesung einer Zeile speichern (Text danach neu aufbauen!)."""
+    conn.execute(
+        """UPDATE scan_lines SET text = ?, origin = ?, confidence = ?, status = 'maschinell'
+           WHERE id = ?""",
+        (" ".join((text or "").split()), origin, confidence, line_id))
+
+
+def set_translation(conn: sqlite3.Connection, line_id: int, translation: str | None, origin: str) -> None:
+    conn.execute("UPDATE scan_lines SET translation = ?, translation_origin = ? WHERE id = ?",
+                 ((" ".join(translation.split()) or None) if translation else None,
+                  origin if translation else None, line_id))
+
+
+BULK_ACTIONS = {
+    "geprüft": ("status", "geprüft"),
+    "maschinell": ("status", "maschinell"),
+    "unsicher": ("uncertain", 1),
+    "sicher": ("uncertain", 0),
+}
+
+
+def bulk(conn: sqlite3.Connection, source_id: int, line_ids: list[int], action: str) -> int:
+    """Mehrere Zeilen auf einmal ändern: Status, unsicher, löschen, Übersetzung leeren."""
+    ids = [r["id"] for r in conn.execute(
+        f"SELECT id FROM scan_lines WHERE source_id = ? AND id IN ({','.join('?' * len(line_ids))})",
+        (source_id, *line_ids))] if line_ids else []
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    if action in BULK_ACTIONS:
+        col, val = BULK_ACTIONS[action]
+        conn.execute(f"UPDATE scan_lines SET {col} = ? WHERE id IN ({marks})", (val, *ids))
+    elif action == "übersetzung-löschen":
+        conn.execute(f"UPDATE scan_lines SET translation = NULL, translation_origin = NULL "
+                     f"WHERE id IN ({marks})", ids)
+    elif action == "löschen":
+        pages = {r["page_id"] for r in conn.execute(
+            f"SELECT page_id FROM scan_lines WHERE id IN ({marks})", ids)}
+        conn.execute(f"DELETE FROM scan_lines WHERE id IN ({marks})", ids)
+        for pid in pages:
+            _resort(conn, pid)
+        rebuild_text(conn, source_id)
+    else:
+        raise ValueError("Unbekannte Aktion")
+    return len(ids)
+
+
+def select_lines(conn: sqlite3.Connection, source_id: int, line_ids: list[int] | None = None,
+                 page_ids: list[int] | None = None) -> list[sqlite3.Row]:
+    """Zeilen in Lesereihenfolge – alle, nach Zeilen-IDs oder nach Seiten."""
+    rows = lines(conn, source_id)
+    if line_ids:
+        want = set(line_ids)
+        rows = [r for r in rows if r["id"] in want]
+    elif page_ids:
+        want = set(page_ids)
+        rows = [r for r in rows if r["page_id"] in want]
+    return rows
+
+
+def page_ids_for(conn: sqlite3.Connection, source_id: int, spec: str) -> list[int]:
+    """„3-5, 9“ (Seitennummern in Fundus) → Seiten-IDs."""
+    from .ingest.scan import parse_ranges
+
+    all_pages = pages(conn, source_id)
+    wanted = set(parse_ranges(spec, len(all_pages)))
+    return [p["id"] for p in all_pages if p["n"] in wanted]
 
 
 def delete_line(conn: sqlite3.Connection, line_id: int) -> None:
@@ -263,11 +337,18 @@ def stats(conn: sqlite3.Connection, source_id: int) -> dict:
         """SELECT COUNT(*) AS lines,
                   SUM(status = 'geprüft') AS checked,
                   SUM(uncertain) AS uncertain,
-                  SUM(text = '') AS empty
+                  SUM(text = '') AS empty,
+                  SUM(translation IS NOT NULL AND translation != '') AS translated
            FROM scan_lines WHERE source_id = ?""",
         (source_id,),
     ).fetchone()
-    return {k: (r[k] or 0) for k in ("lines", "checked", "uncertain", "empty")}
+    out = {k: (r[k] or 0) for k in ("lines", "checked", "uncertain", "empty", "translated")}
+    p = conn.execute(
+        """SELECT COUNT(*) AS pages, SUM(engine IS NULL AND NOT EXISTS (
+               SELECT 1 FROM scan_lines l WHERE l.page_id = p.id)) AS unrecognized
+           FROM scan_pages p WHERE source_id = ?""", (source_id,)).fetchone()
+    out["pages"], out["unrecognized"] = p["pages"] or 0, p["unrecognized"] or 0
+    return out
 
 
 # ---------------------------------------------------------------- Ausschnitte
@@ -373,13 +454,49 @@ def page_xml(conn: sqlite3.Connection, source_id: int) -> str:
     return "\n".join(out) + "\n"
 
 
-def plain_text(conn: sqlite3.Connection, source_id: int, numbered: bool = True) -> str:
+def plain_text(conn: sqlite3.Connection, source_id: int, numbered: bool = True,
+               translation: bool = False) -> str:
     out: list[str] = []
     by_page = lines_by_page(conn, source_id)
     for p in pages(conn, source_id):
+        lns = by_page.get(p["id"], [])
+        if not lns:
+            continue
         out.append(f"--- {p['label'] or 'Seite ' + str(p['n'])} ---")
-        for ln in by_page.get(p["id"], []):
+        for ln in lns:
             mark = " [?]" if ln["uncertain"] else ""
             out.append((f"{ln['no']:>3}  " if numbered else "") + ln["text"] + mark)
+            if translation and ln["translation"]:
+                out.append(("     " if numbered else "") + "→ " + ln["translation"])
         out.append("")
     return "\n".join(out)
+
+
+def join_lines(texts: list[str]) -> str:
+    """Zeilen zu Fließtext verbinden; Trennstriche am Zeilenende werden aufgelöst."""
+    out = ""
+    for t in texts:
+        t = t.strip()
+        if not t:
+            continue
+        if out.endswith("-") and len(out) > 1 and out[-2].isalpha() and t[:1].islower():
+            out = out[:-1] + t
+        else:
+            out = f"{out} {t}" if out else t
+    return out
+
+
+def translation_pages(conn: sqlite3.Connection, source_id: int) -> list[dict]:
+    """Übersetzung als Fließtext je Seite (für die Lesefassung „Übersetzung“)."""
+    by_page = lines_by_page(conn, source_id)
+    out = []
+    for p in pages(conn, source_id):
+        lns = by_page.get(p["id"], [])
+        done = [ln for ln in lns if ln["translation"]]
+        if not done:
+            continue
+        out.append({"page": p, "text": join_lines([ln["translation"] for ln in lns if ln["translation"]]),
+                    "original": join_lines([ln["text"] for ln in lns]),
+                    "missing": len([ln for ln in lns if ln["text"] and not ln["translation"]]),
+                    "origins": sorted({ln["translation_origin"] for ln in done if ln["translation_origin"]})})
+    return out

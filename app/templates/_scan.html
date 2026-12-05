@@ -1,16 +1,20 @@
-{# Scan / Handschrift: Zeilenansicht, Lesefassung, Faksimile #}
+{# Scan / Handschrift: Zeilenansicht, Lesefassung, Übersetzung, Faksimile, Seitenübersicht #}
 {% set st = sc.stats %}
-<div class="scan" data-view="{{ view }}" {% if focus_line %}data-focus-line="{{ focus_line }}"{% endif %}>
+{% set has_tr = st.translated > 0 %}
+<div class="scan" data-view="{{ view }}" data-source="{{ s.id }}" data-ki="{{ '1' if ki_ready else '' }}" {% if focus_line %}data-focus-line="{{ focus_line }}"{% endif %}>
   <div class="scan-bar">
     <nav class="view-tabs" role="tablist">
       <button type="button" data-view="zeilen" title="Bildzeile und Text darunter – zum Lesen und Korrigieren">Zeilen <small>{{ st.lines }}</small></button>
       <button type="button" data-view="lesen" title="Nur der Text – zum Lesen, Markieren und Zitieren">Lesefassung</button>
-      <button type="button" data-view="faksimile" title="Ganze Seiten mit eingezeichneten Zeilen und Ausschnitten">Faksimile <small>{{ sc.pages|length }}</small></button>
+      <button type="button" data-view="uebersetzung" title="Übersetzung als Fließtext, neben dem Original">Übersetzung{% if has_tr %} <small>{{ st.translated }}</small>{% endif %}</button>
+      <button type="button" data-view="faksimile" title="Ganze Seiten mit eingezeichneten Zeilen und Ausschnitten">Faksimile</button>
+      <button type="button" data-view="seiten" title="Alle Seiten als Vorschau – auswählen, welche erkannt oder übersetzt werden">Seiten <small>{{ st.pages }}</small></button>
     </nav>
     {% if st.lines %}
     <div class="scan-stats">
       <span class="meter" title="Geprüfte Zeilen"><span style="width: {{ (st.checked / st.lines * 100)|round(1) }}%"></span></span>
       {{ st.checked }} von {{ st.lines }} Zeilen geprüft{% if st.uncertain %} · <b class="unsure-count">{{ st.uncertain }} unsicher</b>{% endif %}{% if st.empty %} · {{ st.empty }} ohne Text{% endif %}
+      <label class="check tr-toggle" title="Übersetzung unter jeder Zeile zeigen – auch zum Eintippen von Hand"><input type="checkbox" id="show-tr"> Übersetzung zeigen</label>
     </div>
     {% endif %}
   </div>
@@ -21,27 +25,30 @@
 
   {# ---------------------------------------------------------- Zeilen #}
   <section class="scan-pane" data-pane="zeilen">
-    {% if sc.pages %}
-    <p class="hint keys">Text direkt unter der Bildzeile korrigieren. <kbd>Enter</kbd> speichert und springt zur nächsten Zeile, <kbd>Strg</kbd>+<kbd>Enter</kbd> markiert die Zeile zusätzlich als geprüft. Unsichere Stellen im Text in eckige Klammern setzen, z. B. <code>2guttata [Z?]</code>.</p>
+    {% if st.lines %}
+    <p class="hint keys">Text direkt unter der Bildzeile korrigieren. <kbd>Enter</kbd> speichert und springt zur nächsten Zeile, <kbd>Strg</kbd>+<kbd>Enter</kbd> markiert sie zusätzlich als geprüft. Unsichere Stellen in eckige Klammern, z. B. <code>2guttata [Z?]</code>. <b>Mehrere Zeilen auswählen:</b> auf die Zeilennummer klicken, mit <kbd>Shift</kbd> einen Bereich.</p>
+    {% elif sc.pages %}
+    <p class="empty">Noch keine Zeilen erkannt. In der <button type="button" class="linkish" data-goto-view="seiten">Seitenübersicht</button> Seiten auswählen und erkennen lassen – oder im Faksimile Zeilen von Hand ziehen.</p>
     {% endif %}
+    {% set ns = namespace(skipped=0) %}
     {% for pg in sc.pages %}
     {% set lns = sc.lines.get(pg.id, []) %}
+    {% if not lns %}{% set ns.skipped = ns.skipped + 1 %}{% else %}
     {# Alle Zeilen einer Seite im gleichen Maßstab: die breiteste füllt die Spalte #}
-    {% set wmax = ((lns|map(attribute='w')|max) if lns else 1) * 1.08 %}
-    <h3 class="page-head" id="z-page-{{ pg.id }}">{{ pg.label or 'Seite ' ~ pg.n }}
+    {% set wmax = (lns|map(attribute='w')|max) * 1.08 %}
+    <h3 class="page-head" id="z-page-{{ pg.id }}" data-page="{{ pg.id }}">{{ pg.label or 'Seite ' ~ pg.n }}
       <small>{{ lns|length }} Zeile{{ 'n' if lns|length != 1 }}{% if pg.engine %} · {{ pg.engine }}{% endif %}</small>
+      <button type="button" class="linkish sel-page" data-page="{{ pg.id }}" title="Alle Zeilen dieser Seite auswählen">Seite auswählen</button>
       <button type="button" class="linkish" data-goto-page="{{ pg.id }}">im Faksimile ↗</button>
     </h3>
-    {% if not lns %}
-    <p class="hint">Auf dieser Seite gibt es noch keine Zeilen. Starte unten die Erkennung oder ziehe im Faksimile Zeilen von Hand.</p>
-    {% endif %}
     <ol class="lines">
       {% for ln in lns %}{% set c = crop(pg.width, pg.height, ln.x, ln.y, ln.w, ln.h, 0.18) %}
-      <li class="line st-{{ ln.status }}{{ ' unsure' if ln.uncertain }}{{ ' empty' if not ln.text }}" id="line-{{ ln.id }}" data-line="{{ ln.id }}">
-        <span class="ln-no">{{ ln.no }}</span>
+      <li class="line st-{{ ln.status }}{{ ' unsure' if ln.uncertain }}{{ ' empty' if not ln.text }}{{ ' has-tr' if ln.translation }}" id="line-{{ ln.id }}" data-line="{{ ln.id }}" data-page="{{ pg.id }}">
+        <button type="button" class="ln-no" aria-pressed="false" title="Auswählen (Shift: Bereich)">{{ ln.no }}</button>
         <div class="ln-body">
           <div class="crop" style="aspect-ratio: {{ c.ratio }}; width: {{ [c.w / wmax * 100, 100]|min|round(2) }}%; max-width: {{ c.w * 3 }}px; background-image: url('/files/{{ pg.path }}'); background-size: {{ c.size }}; background-position: {{ c.pos }};" role="img" aria-label="Zeile {{ ln.no }} im Original"></div>
           <textarea class="ln-text" rows="1" spellcheck="false" placeholder="Text dieser Zeile …" aria-label="Text Zeile {{ ln.no }}">{{ ln.text }}</textarea>
+          <textarea class="ln-tr" rows="1" placeholder="Übersetzung …" aria-label="Übersetzung Zeile {{ ln.no }}" title="{{ ln.translation_origin or '' }}">{{ ln.translation or '' }}</textarea>
           <div class="ln-meta">
             <span class="ln-origin">{{ ln.origin or '' }}</span>
             {% if ln.confidence is not none %}<span title="Sicherheit der Erkennung">{{ (ln.confidence * 100)|round|int }} %</span>{% endif %}
@@ -56,8 +63,36 @@
       </li>
       {% endfor %}
     </ol>
+    {% endif %}
     {% endfor %}
+    {% if st.lines and ns.skipped %}
+    <p class="hint more-pages">{{ ns.skipped }} weitere Seite{{ 'n' if ns.skipped != 1 }} noch ohne Zeilen – in der <button type="button" class="linkish" data-goto-view="seiten">Seitenübersicht</button> auswählen und erkennen lassen.</p>
+    {% endif %}
   </section>
+
+  {# Leiste für mehrere ausgewählte Zeilen #}
+  <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Ausgewählte Zeilen">
+    <b><span id="sel-count">0</span> Zeilen</b>
+    <button type="button" class="btn small" data-bulk="geprüft" title="Alle als geprüft markieren">✓ geprüft</button>
+    <button type="button" class="btn small" data-bulk="maschinell">nicht geprüft</button>
+    <button type="button" class="btn small" data-bulk="unsicher">? unsicher</button>
+    <button type="button" class="btn small" data-bulk="sicher">sicher</button>
+    <details class="menu up">
+      <summary class="btn small">Neu lesen …</summary>
+      <div class="menu-body">
+        <p class="hint">Liest nur die ausgewählten Zeilen noch einmal – z. B. lateinische Abschnitte mit Latein. Ergebnis ist wieder „nicht geprüft“.</p>
+        <fieldset class="langs" id="sel-langs">
+          <legend>Tesseract mit Sprache</legend>
+          {% for code, label in SCAN_LANGS.items() %}<label class="check"><input type="checkbox" value="{{ code }}" {{ 'checked' if code == 'lat' }}> {{ label }}</label>{% endfor %}
+        </fieldset>
+        <button type="button" class="btn small" data-bulk="neu-lesen">Mit Tesseract neu lesen</button>
+        <button type="button" class="btn small" data-bulk="ki-lesen" {{ 'disabled title="Erst unter Einstellungen einen KI-Anbieter eintragen"'|safe if not ki_ready }}>Per KI vom Bild lesen{% if ki_ready %} ({{ ki_desc|truncate(28) }}){% endif %}</button>
+      </div>
+    </details>
+    <button type="button" class="btn small" data-bulk="übersetzen" {{ 'disabled title="Erst unter Einstellungen einen KI-Anbieter eintragen"'|safe if not ki_ready }}>Übersetzen ({{ ki_target }})</button>
+    <button type="button" class="btn small danger" data-bulk="löschen">Löschen</button>
+    <button type="button" class="linkish" id="sel-clear">Auswahl aufheben</button>
+  </div>
 
   {# ---------------------------------------------------------- Lesefassung #}
   <section class="scan-pane" data-pane="lesen">
@@ -67,12 +102,39 @@
       <div class="blk{{ ' unsure' if b.line and b.line.uncertain }}" data-off="{{ b.offset }}" {% if b.line %}data-line="{{ b.line.id }}"{% endif %}>
         {% if b.page_head %}<div class="pg-head" contenteditable="false">{{ b.page_head }}</div>{% endif %}
         <p class="txt">{{ b.html|safe }}</p>
+        {% if b.line and b.line.translation %}<p class="tr" aria-hidden="true">{{ b.line.translation }}</p>{% endif %}
       </div>
       {% endfor %}
     </div>
     <p class="hint">Text auswählen, um eine Stelle zu markieren. Zitate tragen Seite und Zeile. Doppelklick auf eine Zeile zeigt sie im Original.</p>
     {% else %}
     <p class="empty">Noch kein Text vorhanden – zuerst Zeilen erkennen oder abtippen.</p>
+    {% endif %}
+  </section>
+
+  {# ---------------------------------------------------------- Übersetzung #}
+  <section class="scan-pane" data-pane="uebersetzung">
+    {% if sc.translation %}
+    <div class="tr-pages">
+      {% for t in sc.translation %}
+      <div class="tr-page">
+        <h3 class="page-head">{{ t.page.label or 'Seite ' ~ t.page.n }}
+          <small>{% if t.missing %}{{ t.missing }} Zeile{{ 'n' if t.missing != 1 }} noch nicht übersetzt · {% endif %}{{ t.origins|join(', ') }}</small>
+          <button type="button" class="linkish" data-goto-zeilen="{{ t.page.id }}">Zeilen ↗</button>
+        </h3>
+        <div class="tr-cols">
+          <p class="tr-orig">{{ t.original }}</p>
+          <p class="tr-text">{{ t.text }}</p>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="hint">Links der erkannte Text, rechts die Übersetzung, je Seite als Fließtext. Einzelne Zeilen korrigierst du in der Zeilenansicht (Haken „Übersetzung zeigen“). Maschinelle Übersetzungen alter Texte sind eine Lesehilfe – für Zitate immer das Original nehmen.
+      <a href="/s/{{ s.id }}/transkription.txt?uebersetzung=1">Als TXT mit Übersetzung</a></p>
+    {% elif ki_ready %}
+    <p class="empty">Noch keine Übersetzung. Unten bei „Übersetzen“ starten – oder Zeilen auswählen und „Übersetzen“ wählen.</p>
+    {% else %}
+    <p class="empty">Für die Übersetzung braucht Fundus einen KI-Anbieter (z. B. OpenRouter oder ein lokales Modell über Ollama). <a href="/einstellungen#ki">In den Einstellungen eintragen</a> – oder in der Zeilenansicht Übersetzungen von Hand ergänzen.</p>
     {% endif %}
   </section>
 
@@ -103,9 +165,10 @@
             <form method="post" action="/s/{{ s.id }}/scan/recognize" onsubmit="return {{ 'confirm(\'Vorhandene Zeilen dieser Seite werden ersetzt – auch korrigierte. Fortfahren?\')' if lns else 'true' }}">
               <input type="hidden" name="page_id" value="{{ pg.id }}">
               <input type="hidden" name="force" value="1">
-              <input type="hidden" name="mode" value="{{ s.scan_mode or 'handschrift' }}">
+              <input type="hidden" name="view" value="faksimile">
+              <input type="hidden" name="mode" value="{{ s.scan_mode if s.scan_mode in ('druck', 'handschrift') else 'handschrift' }}">
               {% for l in (s.language or '').split(',') if l %}<input type="hidden" name="langs" value="{{ l }}">{% endfor %}
-              <button class="btn small">Diese Seite neu erkennen</button>
+              <button class="btn small">Diese Seite {{ 'neu ' if lns }}erkennen</button>
             </form>
             <form method="post" action="/s/{{ s.id }}/scan/page/{{ pg.id }}" onsubmit="return confirm('Seite mit allen Zeilen und Ausschnitten entfernen? (Das Original bleibt in der Sicherung erhalten.)')">
               <input type="hidden" name="delete" value="1">
@@ -150,16 +213,94 @@
     {% endif %}
   </section>
 
+  {# ---------------------------------------------------------- Seitenübersicht #}
+  <section class="scan-pane" data-pane="seiten">
+    {% if sc.pages %}
+    <form method="post" action="/s/{{ s.id }}/scan/pages/action" class="pages-form" id="pages-form">
+      <input type="hidden" name="view" value="seiten">
+      <div class="pages-bar">
+        <span class="row pick">
+          <b><span id="pg-count">0</span> von {{ sc.pages|length }} ausgewählt</b>
+          <button type="button" class="linkish" data-pick="all">alle</button>
+          <button type="button" class="linkish" data-pick="none">keine</button>
+          {% if st.unrecognized %}<button type="button" class="linkish" data-pick="new">noch nicht erkannte ({{ st.unrecognized }})</button>{% endif %}
+          <input id="pg-range" class="date" placeholder="z. B. 3-5, 9" title="Seitennummern auswählen" size="10">
+          <button type="button" class="btn small" data-pick="range">wählen</button>
+          <a class="btn small primary" href="#pg-actions">Was tun mit der Auswahl? ↓</a>
+        </span>
+      </div>
+      <ul class="page-grid">
+        {% for pg in sc.pages %}
+        {% set n = pg.line_count %}
+        <li class="pg-card{{ ' done' if n }}{{ ' tried' if pg.engine and not n }}">
+          <label>
+            <input type="checkbox" name="page_ids" value="{{ pg.id }}" data-n="{{ pg.n }}" data-new="{{ '1' if not n and not pg.engine else '' }}">
+            <img src="/s/{{ s.id }}/thumb/{{ pg.id }}" alt="" loading="lazy" width="180" style="aspect-ratio: {{ pg.width }} / {{ pg.height }}">
+            <span class="pg-cap"><b>{{ pg.label or 'Seite ' ~ pg.n }}</b>
+              <small>{% if n %}{{ n }} Zeilen{% if pg.checked_count %} · {{ pg.checked_count }} geprüft{% endif %}{% elif pg.engine %}keine Zeilen gefunden{% else %}nicht erkannt{% endif %}</small></span>
+          </label>
+          <a class="pg-open" href="#page-{{ pg.id }}" data-goto-page="{{ pg.id }}" title="Im Faksimile öffnen">↗</a>
+        </li>
+        {% endfor %}
+      </ul>
+      <div class="pages-actions" id="pg-actions">
+        <fieldset class="stack">
+          <legend>Ausgewählte Seiten erkennen</legend>
+          {% include "_scan_mode.html" %}
+          <label class="check"><input type="checkbox" name="force" value="1"> Auch Seiten mit geprüften Zeilen neu erkennen (Korrekturen gehen verloren)</label>
+          <div class="row"><button class="btn primary" formaction="/s/{{ s.id }}/scan/recognize">Erkennen</button></div>
+        </fieldset>
+        <fieldset class="stack">
+          <legend>Mit KI{% if ki_ready %} · {{ ki_desc }}{% endif %}</legend>
+          {% if ki_ready %}
+          <div class="row">
+            <button class="btn" name="action" value="übersetzen">Übersetzen ({{ ki_target }})</button>
+            <label class="check"><input type="checkbox" name="overwrite" value="1"> vorhandene Übersetzungen ersetzen</label>
+          </div>
+          <div class="row">
+            <button class="btn" name="action" value="ki-lesen">Zeilen vom Bild lesen</button>
+            <label class="check"><input type="checkbox" name="only_empty" value="1" checked> nur leere Zeilen</label>
+          </div>
+          <p class="hint">Lesen braucht erkannte Zeilen (Kraken/Tesseract). Geprüfte Zeilen bleiben unangetastet.</p>
+          {% else %}
+          <p class="hint">Übersetzen und Lesen per KI: <a href="/einstellungen#ki">KI-Anbieter eintragen</a>.</p>
+          {% endif %}
+        </fieldset>
+        <div class="row"><button class="btn small danger" name="action" value="entfernen" onclick="return confirm('Ausgewählte Seiten mit allen Zeilen entfernen? (Die Originale bleiben in der Sicherung.)')">Ausgewählte Seiten entfernen</button></div>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+
   {# ---------------------------------------------------------- Werkzeuge #}
   <div class="scan-tools">
     <details class="opts">
       <summary>{{ 'Erkennung wiederholen' if st.lines else 'Zeilen erkennen' }}</summary>
       <form method="post" action="/s/{{ s.id }}/scan/recognize" class="stack">
         {% include "_scan_mode.html" %}
-        <label class="check"><input type="checkbox" name="force" value="1"> Auch Seiten mit geprüften Zeilen neu erkennen (Korrekturen gehen verloren)</label>
+        <div class="row">
+          <input name="pages" placeholder="Nur Seiten, z. B. 1-3, 9 (leer = alle)" title="Seitennummern wie in der Seitenübersicht">
+          <label class="check"><input type="checkbox" name="force" value="1"> Auch Seiten mit geprüften Zeilen neu erkennen (Korrekturen gehen verloren)</label>
+        </div>
         <button class="btn">Starten</button>
-        <p class="hint">Läuft im Hintergrund. Handschrift: Kraken findet die Zeilen; den Text tippst du darunter ein oder lässt ihn – sobald eingerichtet – von einem KI-Modell vorlesen. Druck: Tesseract liest Zeilen und Text.</p>
+        <p class="hint">Läuft im Hintergrund. Handschrift: Kraken findet die Zeilen; den Text tippst du darunter ein oder lässt ihn per KI vom Bild lesen. Druck: Tesseract liest Zeilen und Text.</p>
       </form>
+    </details>
+    <details class="opts" id="tr-tool">
+      <summary>Übersetzen{% if has_tr %} ({{ st.translated }} von {{ st.lines - st.empty }} Zeilen){% endif %}</summary>
+      {% if ki_ready %}
+      <form method="post" action="/s/{{ s.id }}/scan/translate" class="stack">
+        <div class="row">
+          <input name="target" value="{{ ki_target }}" title="Zielsprache" aria-label="Zielsprache" style="flex: 0 1 140px">
+          <input name="pages" placeholder="Nur Seiten, z. B. 1-3 (leer = alle)">
+          <label class="check"><input type="checkbox" name="overwrite" value="1"> vorhandene ersetzen</label>
+          <button class="btn">Übersetzen</button>
+        </div>
+        <p class="hint">Fundus schickt den erkannten Text seitenweise an {{ ki_desc }} – Zeile für Zeile, mit den Nachbarzeilen als Zusammenhang. Lateinische und englische Abschnitte werden gemeinsam übersetzt; Artnamen bleiben stehen.</p>
+      </form>
+      {% else %}
+      <p class="hint">Dafür einen KI-Anbieter in den <a href="/einstellungen#ki">Einstellungen</a> eintragen. Übersetzungen lassen sich auch von Hand ergänzen: in der Zeilenansicht „Übersetzung zeigen“ – bzw. erst einmal eine Zeile auswählen.</p>
+      {% endif %}
     </details>
     <details class="opts">
       <summary>Seiten hinzufügen</summary>
@@ -167,7 +308,8 @@
         <label class="drop"><input type="file" name="files" multiple accept="image/*,.pdf,.tif,.tiff"><span>Bilder oder PDF auswählen</span></label>
         <input name="url" placeholder="oder Adresse: IIIF-Manifest, Bild- oder PDF-Link">
         <div class="row">
-          <input name="pages" placeholder="Nur Seiten, z. B. 3-5, 9" title="Bei PDFs und IIIF-Manifesten: welche Seiten übernehmen (leer = alle)">
+          <input name="pages" placeholder="Seiten übernehmen, z. B. 3-5, 9" title="Bei PDFs und IIIF-Manifesten: welche Seiten übernehmen (leer = alle)">
+          <input name="ocr_pages" placeholder="davon erkennen, z. B. 3" title="Nur diese Seiten gleich erkennen (Nummern wie im PDF), leer = alle übernommenen">
           <label class="check"><input type="checkbox" name="recognize" value="1" checked> Zeilen gleich erkennen</label>
           <button class="btn">Hinzufügen</button>
         </div>

@@ -15,7 +15,9 @@ Selbst gehostete Plattform zum **Sammeln, Sichern, Einordnen und Darstellen** vo
 | **Videos & Podcasts** | Download per yt-dlp (YouTube, Mediatheken, ARD Audiothek, SoundCloud, direkte MP3/MP4 …). Vorhandene Untertitel werden direkt als Transkript übernommen, sonst lokale Transkription mit Whisper – jeweils mit Zeitstempeln |
 | **Transkription auf CPU** | Modell pro Quelle wählbar, Fortschritt mit Restzeit, Abbrechen, eigene Warteschlange (Webseiten warten nie hinter einem langen Podcast) |
 | **Dateien** | PDF, Word, Text, HTML, Audio, Video, Bilder hochladen |
-| **Scans & Handschriften** | Fotos, Scans, PDFs oder IIIF-Manifeste (BHL, Archive) als Seiten importieren. Zeilen werden erkannt (Druck: Tesseract, Handschrift: Kraken); unter jeder Bildzeile steht der maschinenlesbare Text zum Korrigieren. Lesefassung zum Markieren und Zitieren mit Seite + Zeile, Faksimile mit eingezeichneten Zeilen, Bildausschnitte für den Schriftvergleich, Export als TXT und PAGE-XML |
+| **Scans & Handschriften** | Fotos, Scans, PDFs oder IIIF-Manifeste (BHL, Archive) als Seiten importieren. Zeilen werden erkannt (Druck: Tesseract, Handschrift: Kraken); unter jeder Bildzeile steht der maschinenlesbare Text zum Korrigieren. Lesefassung zum Markieren und Zitieren mit Seite + Zeile, Faksimile mit eingezeichneten Zeilen, Bildausschnitte für den Schriftvergleich, Export als TXT und PAGE-XML. Große PDFs: alle Seiten übernehmen, nur ausgewählte erkennen |
+| **Übersetzung & KI-Lesen** | Über einen KI-Anbieter (OpenAI-kompatibel: OpenRouter, Ollama, LM Studio …) Zeilen übersetzen – zeilentreu mit Seitenkontext, unter jeder Zeile oder als Fließtext neben dem Original – und schwierige Zeilen vom Bild lesen lassen |
+| **Thesen & Indizienkette** | Befunde, Hypothesen und offene Fragen als Kette – von der Herkunft und vom Ergebnis her. Lücken werden sichtbar, konkurrierende Hypothesen stehen nebeneinander, jede mit Belegen dafür/dagegen (Markierungen, Bildausschnitte) und Prüfschritten |
 | **Notizen** | Eigene Notizen (Telefonate, Beobachtungen) als vollwertige Quelle |
 | **Zeitliche Einordnung** | Drei getrennte Daten: *veröffentlicht*, *gesichert* (automatisch), *betrifft* (Ereignisdatum, auch als Zeitraum). Unvollständige Daten wie „2019“ oder „03.2019“ sind erlaubt |
 | **Markieren** | Text auswählen → Farbe wählen. Notiz, Tags und eigenes Datum je Markierung. In Transkripten mit Timecode |
@@ -123,23 +125,47 @@ Laufende Transkriptionen zeigen Fortschritt und Restzeit und lassen sich abbrech
 
 ## Scans und Handschriften
 
-Neue Quelle über **Scan / Handschrift**: Fotos, Scans oder ein PDF hochladen – oder die Adresse eines **IIIF-Manifests** angeben (Biodiversity Heritage Library, Internet Archive, viele Bibliotheken und Museen). Bei PDFs und Manifesten lassen sich Seiten wählen („336-338“). Die Originale werden wie jede Quelle mit Prüfsumme und Zeitstempel gesichert.
+Neue Quelle über **Scan / Handschrift**: Fotos, Scans oder ein PDF hochladen – oder die Adresse eines **IIIF-Manifests** angeben (Biodiversity Heritage Library, Internet Archive, viele Bibliotheken und Museen). Bei PDFs und Manifesten lassen sich Seiten wählen („336-338“). Bei großen Dokumenten am besten alles übernehmen und unter **„Davon gleich erkennen“** nur die Seiten angeben, die du jetzt brauchst – weitere Seiten wählst du später in der **Seitenübersicht** aus. Die Originale werden wie jede Quelle mit Prüfsumme und Zeitstempel gesichert.
 
 | Art | Zeilen | Text |
 |---|---|---|
-| **Druck** | Tesseract | Tesseract (Sprachen wählbar: Englisch, Deutsch, Latein, Französisch, Niederländisch, Italienisch, Japanisch, Fraktur) |
-| **Handschrift** | Kraken (Grundlinie + Umriss) | von Hand darunter tippen – oder mit `FUNDUS_KRAKEN_MODEL`; KI-Lesen folgt |
+| **Druck** | Tesseract | Tesseract (Sprachen wählbar: Englisch, Deutsch, Latein, Französisch, Niederländisch, Italienisch, Japanisch, Fraktur – bei gemischten Texten mehrere, z. B. Englisch + Latein) |
+| **Handschrift** | Kraken (Grundlinie + Umriss) | von Hand darunter tippen, per KI vom Bild lesen lassen – oder mit `FUNDUS_KRAKEN_MODEL` |
 | **Ohne Erkennung** | im Faksimile von Hand ziehen | von Hand |
 
-Drei Ansichten je Quelle:
+Ansichten je Quelle:
 
-- **Zeilen** – Bildstreifen der Zeile, darunter der Text. `Enter` speichert und springt weiter, `Strg+Enter` markiert die Zeile als *geprüft*. Unsichere Lesungen bekommen ein **?** (und im Text z. B. `[Z?]`).
-- **Lesefassung** – nur der Text mit Seitenwechseln. Markieren wie überall; Zitate und das Dossier tragen „S. 2, Z. 5“ bzw. die eigene Seitenbezeichnung („fol. 12r“). Doppelklick springt zur Bildzeile.
+- **Zeilen** – Bildstreifen der Zeile, darunter der Text. `Enter` speichert und springt weiter, `Strg+Enter` markiert die Zeile als *geprüft*. Unsichere Lesungen bekommen ein **?** (und im Text z. B. `[Z?]`). **Mehrere Zeilen auswählen:** Klick auf die Zeilennummer, `Shift`-Klick für einen Bereich, „Seite auswählen“ für alle Zeilen einer Seite. Die Leiste unten markiert sie gemeinsam als geprüft/unsicher, löscht sie, liest sie **neu mit einer anderen Sprache** (z. B. die lateinische Diagnose mit Latein) oder **per KI vom Bild** und übersetzt sie. Mit „Übersetzung zeigen“ steht unter jeder Zeile ihre Übersetzung – zum Korrigieren oder Eintippen von Hand.
+- **Lesefassung** – nur der Text mit Seitenwechseln. Markieren wie überall; Zitate und das Dossier tragen „S. 2, Z. 5“ bzw. die eigene Seitenbezeichnung („fol. 12r“). Doppelklick springt zur Bildzeile. Übersetzung auf Wunsch unter jeder Zeile.
+- **Übersetzung** – je Seite Original und Übersetzung als Fließtext nebeneinander; Export als TXT mit Übersetzung.
+- **Seiten** – Vorschaubilder aller Seiten mit Stand (nicht erkannt / n Zeilen / geprüft). Seiten anhaken („3-5, 9“, „alle noch nicht erkannten“) und gemeinsam erkennen, übersetzen, per KI lesen oder entfernen.
 - **Faksimile** – ganze Seiten mit eingezeichneten Zeilen (grün = geprüft, gelb = unsicher). Zeilen von Hand ziehen, **Ausschnitte markieren** (Etikett, Wort, Unterschrift) und unter *Ausschnitte* auf Projektebene in gleicher Höhe nebeneinanderlegen – für den Schriftvergleich.
 
 Die Suche findet jede Zeile einzeln und springt zur Stelle im Bild. Historische Schreibweisen werden dabei vereinheitlicht: `ſ`→`s`, `æ`→`ae`, Ligaturen, Umlaute/Akzente (`Japönia` wird mit „japonia“ gefunden). Export: **TXT** (mit Zeilennummern) und **PAGE-XML** für Transkribus/eScriptorium.
 
+### Übersetzen und Lesen per KI
+
+Unter **Einstellungen → KI-Anbieter** eine OpenAI-kompatible Adresse eintragen – etwa `https://openrouter.ai/api/v1` mit Schlüssel und Modell (z. B. ein günstiges Textmodell zum Übersetzen, ein Bildmodell wie Gemini oder GPT-4o zum Lesen) oder ein lokales Ollama (`http://SERVER:11434/v1`, ohne Schlüssel). Alternativ per `FUNDUS_AI_URL`, `FUNDUS_AI_KEY`, `FUNDUS_AI_MODEL`, `FUNDUS_AI_VISION_MODEL`.
+
+- **Übersetzen** schickt den erkannten Text seitenweise, Zeile für Zeile nummeriert, mit Nachbarzeilen als Zusammenhang. Wissenschaftliche Namen bleiben stehen, getrennte Wörter werden der Zeile zugeordnet, in der sie beginnen. Vorhandene Übersetzungen werden nur auf Wunsch ersetzt; ausgewählte Zeilen immer. Herkunft steht an jeder Zeile („KI (Modell)“ oder „von Hand“).
+- **Vom Bild lesen** schickt nur den Bildstreifen einer Zeile und bittet um eine buchstabengetreue Lesung (ſ, Ligaturen, Abkürzungen bleiben). Das Ergebnis ist „nicht geprüft“.
+- Gesendet wird nur, was ausdrücklich angestoßen wird. Bei vertraulichen Recherchen ein lokales Modell verwenden. KI-Aufgaben laufen in einer eigenen Warteschlange.
+
 Kraken läuft im Image in einer eigenen Python-Umgebung mit CPU-PyTorch (~1 GB). Wer keine Handschriften braucht, baut mit `--build-arg WITH_KRAKEN=0`. Zeilensuche auf der CPU: grob 10–20 Sekunden pro Seite.
+
+## Thesen und Indizienkette
+
+Tab **Thesen** in jeder Recherche. Drei Arten von Aussagen: **Befund** (belegt), **Hypothese** (zu prüfen), **offene Frage**. Mit „folgt auf“ / „führt zu“ werden sie zu einer Kette verbunden. Die Kette lässt sich **von beiden Seiten** aufbauen – Beispiel *Popillia japonica*:
+
+- von der Herkunft: *Siebold sammelt in Japan (1823–29)* → *Sammlung kommt nach Leiden (de Haan)*
+- vom Ergebnis: *Hope besitzt das Exemplar „2guttata / Japonia“* → *Newman beschreibt die Art (1838)*
+
+Solange die Teile nicht verbunden sind, zeigt die Darstellung dazwischen ein **?**. Ein Klick darauf legt eine Hypothese an, die genau diese Lücke schließt. Mehrere Hypothesen für dieselbe Lücke („de Haan schickt Doubletten an Hope“, „Hope kauft über einen Händler“) stehen nebeneinander und werden als *konkurrierend* gekennzeichnet. Jede Aussage sammelt:
+
+- **Belege** dafür, dagegen oder als Kontext – Markierungen (mit „S. x, Z. y“ bei Scans), Bildausschnitte, ganze Quellen oder eine Notiz. Markierungen lassen sich auch direkt in der Quelle verknüpfen; dort sieht man dann, wozu eine Stelle Beleg ist.
+- **Prüfschritte** – was die Annahme bestätigen oder widerlegen würde, mit Haken und Ergebnis. So wird aus der Lücke eine Liste konkreter Rechercheaufgaben.
+
+Status je Aussage: belegt, gut gestützt, offen, fraglich, widerlegt. Das Dossier (Markdown) enthält die Thesen mit Belegen und Prüfschritten.
 
 ## Aufbau
 
@@ -154,9 +180,11 @@ app/
   tsa.py           RFC-3161-Zeitstempel
   diff.py          Vergleich zweier Fassungen
   social.py        Beobachtete Accounts, Cookies der Recherche-Konten
-  scan.py          Scans: Seiten, Zeilen, Ausschnitte, Lesefassung, PAGE-XML
+  scan.py          Scans: Seiten, Zeilen, Ausschnitte, Lesefassung, Übersetzung, PAGE-XML
+  theses.py        Thesen: Befunde, Hypothesen, Fragen, Belege, Prüfschritte, Kettendarstellung
+  ai.py            KI-Anbieter (OpenAI-kompatibel): Übersetzen, Zeilen vom Bild lesen
   ingest/          web.py · media.py · transcribe.py · files.py · capture.py · watch.py · accounts.py
-                   scan.py (Import, Erkennung) · htr.py (Tesseract, Kraken) · kraken_run.py
+                   scan.py (Import, Erkennung, Neu lesen, Übersetzen) · htr.py (Tesseract, Kraken) · kraken_run.py
   templates/       Jinja2-Vorlagen
   static/          CSS + JS (kein Build-Schritt)
 tests/

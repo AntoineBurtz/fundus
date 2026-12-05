@@ -7,8 +7,9 @@
   {% endfor %}
 </div>
 <fieldset class="langs" title="Sprachen für die Druckerkennung (Tesseract)">
-  <legend>Sprachen (für Druck)</legend>
+  <legend>Sprachen (für Druck) – bei gemischten Texten mehrere anhaken</legend>
   {% for code, label in SCAN_LANGS.items() %}
   <label class="check"><input type="checkbox" name="langs" value="{{ code }}" {{ 'checked' if code in cur_langs }}> {{ label }}</label>
   {% endfor %}
+  <p class="hint">Ein Text mit lateinischen Diagnosen (wie Newman 1841) liest sich am besten mit <b>Englisch + Latein</b>: Tesseract entscheidet dann Wort für Wort. Einzelne Zeilen lassen sich später auch gezielt neu lesen.</p>
 </fieldset>

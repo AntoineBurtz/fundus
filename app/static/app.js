@@ -135,6 +135,8 @@
       return base + count;
     }
     const blk = el && el.closest(".blk");
+    // In der eingeblendeten Übersetzung: zählt als Ende der Zeile darüber
+    if (blk && el.closest(".tr")) return Number(blk.dataset.off) + $(".txt", blk).textContent.length;
     if (blk) return Number(blk.dataset.off);
     if (node === reader) {
       const child = reader.children[offset];
@@ -247,6 +249,15 @@
     await api("DELETE", `/api/highlights/${btn.dataset.hlDelete}`);
     reloadKeepingScroll({ h: null, edit: null });
   }));
+
+  // Markierung als Beleg mit einer These verknüpfen
+  $$(".th-link[data-hl]").forEach((box) => $$("button[data-stance]", box).forEach((btn) => btn.addEventListener("click", async () => {
+    const tid = $(".th-pick", box).value;
+    try {
+      await api("POST", `/api/thesen/${tid}/belege`, { highlight_id: Number(box.dataset.hl), stance: btn.dataset.stance });
+      reloadKeepingScroll({ h: box.dataset.hl, edit: null });
+    } catch (err) { window.alert(err.message); }
+  })));
 
   // --- Player ↔ Transkript
   function seek(t) {

@@ -136,6 +136,11 @@
             {% if h.event_date %}<span>betrifft {{ h.event_date|hdate }}</span>{% endif %}
             {% for t in htags[h.id] %}<span class="tag">#{{ t }}</span>{% endfor %}
           </div>
+          {% if hl_theses.get(h.id) %}
+          <div class="th-refs">
+            {% for th in hl_theses[h.id] %}<a class="th-chip st-{{ th.stance }}" href="/p/{{ project.id }}/thesen#t-{{ th.id }}" title="{{ TH_STANCES[th.stance] }}: {{ TH_KINDS[th.kind] }}">{{ '▲' if th.stance == 'dafür' else ('▼' if th.stance == 'dagegen' else '·') }} {{ th.title|truncate(60) }}</a>{% endfor %}
+          </div>
+          {% endif %}
           <details class="hl-edit">
             <summary>Bearbeiten</summary>
             <form data-hl-form="{{ h.id }}">
@@ -152,6 +157,21 @@
                 <button class="btn danger" type="button" data-hl-delete="{{ h.id }}">Löschen</button>
               </div>
             </form>
+            <div class="th-link" data-hl="{{ h.id }}">
+              {% if th_choices %}
+              <span class="soft">Als Beleg zu These</span>
+              <select class="th-pick" aria-label="These">
+                {% for t in th_choices %}<option value="{{ t.id }}">{{ TH_KINDS[t.kind] }}: {{ t.title|truncate(60) }}</option>{% endfor %}
+              </select>
+              <div class="row">
+                <button type="button" class="btn small" data-stance="dafür">▲ dafür</button>
+                <button type="button" class="btn small" data-stance="dagegen">▼ dagegen</button>
+                <button type="button" class="btn small" data-stance="kontext">Kontext</button>
+              </div>
+              {% else %}
+              <a class="linkish soft" href="/p/{{ project.id }}/thesen">Thesen anlegen, um Markierungen als Belege zu verknüpfen</a>
+              {% endif %}
+            </div>
           </details>
         </li>
         {% endfor %}

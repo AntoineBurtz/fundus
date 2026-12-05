@@ -1,7 +1,9 @@
-"""Hintergrund-Worker mit zwei Spuren.
+"""Hintergrund-Worker mit getrennten Spuren.
 
 - "schnell": Webseiten, Datei-Uploads, Medien-Downloads
 - "langsam": Transkriptionen und Texterkennung (auf CPU oft viele Minuten)
+- "social": Social-Media-Abrufe (mit absichtlichen Wartezeiten)
+- "ki": Übersetzen und Lesen über einen KI-Anbieter (wartet aufs Netz)
 
 So wartet eine eben gesicherte Webseite nie hinter einem einstündigen Podcast.
 """
@@ -19,7 +21,7 @@ from .ingest.accounts import check_account
 from .ingest.capture import capture
 from .ingest.files import ingest_file
 from .ingest.media import ingest_media
-from .ingest.scan import import_scan, recognize
+from .ingest.scan import import_scan, ki_read_lines, ki_translate, recognize, reread_lines
 from .ingest.transcribe import transcribe
 from .ingest.watch import archive_org, enqueue_due_checks, recheck, seal_job
 from .ingest.web import ingest_web
@@ -39,6 +41,9 @@ HANDLERS = {
     "account": check_account,
     "scan_import": import_scan,
     "scan_ocr": recognize,
+    "scan_reread": reread_lines,
+    "ki_read": ki_read_lines,
+    "ki_translate": ki_translate,
 }
 
 _stop = threading.Event()
@@ -127,7 +132,7 @@ def start() -> list[threading.Thread]:
         repo.requeue_stale_jobs(conn)
     threads = [
         threading.Thread(target=_loop, args=(lane,), name=f"fundus-{lane}", daemon=True)
-        for lane in ("schnell", "langsam", "social")
+        for lane in ("schnell", "langsam", "social", "ki")
     ]
     for t in threads:
         t.start()

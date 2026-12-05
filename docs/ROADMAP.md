@@ -15,12 +15,15 @@ Instagram/TikTok-Accounts beobachten: Stories, Highlights, Beiträge automatisch
 ## ✅ Phase 2d – Scans & Handschriften (Teil 1)
 Quellenart „Scan / Handschrift“ · Import aus Bildern, PDF und IIIF-Manifesten (Seitenauswahl) · Druck-OCR mit Tesseract · Zeilenerkennung in Handschriften mit Kraken · Zeilenansicht (Bildzeile + Text darunter, geprüft/unsicher) · Lesefassung mit Markierungen und Zitaten „S. x, Z. y“ · Faksimile mit Zeilen-Overlay, Zeilen von Hand ziehen · Bildausschnitte und Schriftvergleich · Suche pro Zeile mit Normalisierung historischer Schreibweisen · Export TXT und PAGE-XML
 
-## Phase 2d – Teil 2
-- [ ] KI-Anbieter in den Einstellungen (OpenAI-kompatibel, z. B. OpenRouter; pro Aufgabe ein Modell, Datenschutz-Stufe je Recherche)
-- [ ] Handschrift-Zeilen von einem Vision-Sprachmodell lesen lassen (zeilenweise, Ergebnis als „maschinell“ zum Prüfen)
-- [ ] Übersetzung als dritte Zeile bzw. absatzweise in der Lesefassung (Niederländisch, Japanisch …)
+## ✅ Phase 2d – Teil 2
+KI-Anbieter in den Einstellungen (OpenAI-kompatibel: OpenRouter, Ollama …; Text- und Bildmodell getrennt) · Zeilen per Bild-Sprachmodell lesen · Übersetzung unter jeder Zeile, in der Lesefassung und als Fließtext neben dem Original · Mehrfachauswahl von Zeilen mit Sammelaktionen · Zeilen gezielt mit anderer Sprache neu lesen (Latein) · Seitenübersicht: große PDFs übernehmen, nur ausgewählte Seiten erkennen
+
+## Phase 2d – Teil 3
+- [ ] Datenschutz-Stufe je Recherche (KI gesperrt / nur lokal / extern erlaubt)
 - [ ] Kraken-Erkennungsmodelle (z. B. McCATMuS) aus der Oberfläche laden
 - [ ] Zeilen teilen/verbinden, Reihenfolge per Ziehen ändern
+- [ ] Vorhandene Textebene von PDFs (BHL, Archive) übernehmen statt neu zu erkennen
+- [ ] Sprache je Zeile automatisch erkennen und beim Neu-Lesen vorschlagen
 
 ## Phase 2c – Erfassung
 - [ ] Sicherungsnachweis zusätzlich als PDF-Bericht (für Redaktion/Anwalt)
@@ -35,7 +38,9 @@ Quellenart „Scan / Handschrift“ · Import aus Bildern, PDF und IIIF-Manifest
 - [ ] Brücke zum Geflecht-Tool (Akteure + Beziehungen exportieren/importieren)
 - [ ] Sprechertrennung im Transkript (pyannote) und Sprecher umbenennen
 - [ ] Mehrere Recherchen pro Quelle, Quellen zwischen Projekten verschieben
-- [ ] Offene Fragen / Aufgaben je Recherche (Thesen, To-dos, Ansprechpartner)
+- [x] Thesen & Indizienkette: Befunde, Hypothesen, offene Fragen; Lücken; Belege dafür/dagegen; Prüfschritte
+- [ ] Prüfschritte als Aufgabenliste über alle Recherchen, mit Ansprechpartnern/Archiven
+- [ ] Thesen im Zeitstrahl anzeigen; Thesen mit Entitäten (Personen, Orte) verknüpfen
 
 ## Phase 4 – Darstellen & Auswerten
 - [ ] Karte: Orte georeferenzieren, Quellen/Markierungen auf der Karte
